@@ -11,8 +11,9 @@ import { type Gallery, openImageViewer } from "../shared/image-viewer";
 import { arrange, joinRow, MAX_ROW, mergeNext, mergeNextIsRow, moveTo, newRow, nextMergeable, removeImg, type Side, splitOut, type Where } from "../core/ops";
 import { altCaption, blockId, captionText, MAX_GRID, placeBid, rowOfImg, rowsOf } from "../core/blocks";
 import { t } from "../i18n";
+import { formatSizeLabel, measureGroupSize, shouldPlaceOutside } from "../core/size-label";
 import { type BlockPos, docLine, expanded, type Selected } from "./live-preview";
-import { defaultAlign, imgFile, imgSrc, isCaptionAlt, mediaOf } from "./render";
+import { defaultAlign, imgFile, imgSrc, isCaptionAlt, type Media, mediaOf } from "./render";
 import { AnnotateModal, type AnnotPrefs } from "./annotate-modal";
 import { EditModal, quickGray, quickInvert, quickRotate, savedNotice } from "./edit-modal";
 import { canEdit } from "./files";
@@ -48,6 +49,7 @@ const DRAG_START = 6;
 export class WidgetHost {
   private b!: Bound;
   private heights = new WeakMap<object, number>();
+  private groupResizing = new WeakSet<HTMLElement>();
   private blocksOf: (view: EditorView) => BlockPos[];
 
   /** 测试用：最近打开的编辑、标注弹窗 */
@@ -272,7 +274,7 @@ export class WidgetHost {
     }).observe(root);
   }
 
-  private wheelW = new WeakMap<HTMLElement, { w: number; w0: number; timer: number }>();
+  private wheelW = new WeakMap<HTMLElement, { w: number; w0: number; hadW: boolean; timer: number }>();
 
   private onWheel(view: EditorView, root: HTMLElement, e: WheelEvent): void {
     if (!(e.metaKey || e.ctrlKey) || e.deltaY === 0) return;
@@ -288,19 +290,28 @@ export class WidgetHost {
     let st = this.wheelW.get(root);
     if (!st) {
       const w0 = img.getBoundingClientRect().width;
-      st = { w: w0, w0, timer: 0 };
+      st = { w: w0, w0, hadW: cell.hasClass("has-w"), timer: 0 };
       this.wheelW.set(root, st);
     }
     // 鼠标滚轮一格 deltaY 约 100（放大缩小一成多），触控板捏合是一串小数
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     st.w = Math.max(32, Math.min(max, st.w * Math.exp(-dy * 0.0015)));
+    cell.addClass("has-w");
     cell.style.setProperty("--ggi-w", `${Math.round(st.w)}px`);
     cell.style.removeProperty("--ggi-h");
+    if (root.hasClass("is-selected")) this.updateSizeBadge(root);
     window.clearTimeout(st.timer);
     const s = st;
     s.timer = window.setTimeout(() => {
       this.wheelW.delete(root);
-      if (Math.abs(s.w - s.w0) < 2 || !view.dom.isConnected) return;
+      if (Math.abs(s.w - s.w0) < 2 || !view.dom.isConnected) {
+        if (!s.hadW) {
+          cell.removeClass("has-w");
+          cell.style.removeProperty("--ggi-w");
+          if (root.hasClass("is-selected")) this.updateSizeBadge(root);
+        }
+        return;
+      }
       const now = this.posOf(view, root);
       if (!now || now.block.imgs.length !== 1) return;
       const before = docLines(view);
@@ -589,6 +600,7 @@ export class WidgetHost {
       w = Math.max(32, Math.min(max, w0 + dx));
       cell.style.setProperty("--ggi-w", `${Math.round(w)}px`);
       cell.style.removeProperty("--ggi-h");
+      this.updateSizeBadge(root);
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
@@ -600,6 +612,7 @@ export class WidgetHost {
           cell.removeClass("has-w");
           cell.style.removeProperty("--ggi-w");
         }
+        this.updateSizeBadge(root);
         return;
       }
       const before = docLines(view);
@@ -637,21 +650,31 @@ export class WidgetHost {
     const y0 = e.clientY;
     let w = w0;
     root.addClass("is-resizing");
+    this.groupResizing.add(root);
+    this.updateSizeBadge(root);
     const move = (ev: MouseEvent): void => {
       const byX = (ev.clientX - x0) * (left ? -1 : 1) * (center ? 2 : 1);
       const byY = (ev.clientY - y0) * vy * ratio;
       const dx = Math.abs(byY) > Math.abs(byX) ? byY : byX;
       w = Math.max(80, Math.min(max, w0 + dx));
       fig.style.setProperty("--ggi-row-w", `${Math.round(w)}px`);
+      this.updateSizeBadge(root);
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
       doc.removeEventListener("pointerup", up, true);
       doc.removeEventListener("pointercancel", up, true);
       root.removeClass("is-resizing");
-      if (Math.abs(w - w0) < 2) return;
+      this.groupResizing.delete(root);
+      if (Math.abs(w - w0) < 2) {
+        this.updateSizeBadge(root);
+        return;
+      }
       const edit = editMeta(p.block, { w: w >= max - 2 ? undefined : Math.round(w) });
-      if (!edit) return;
+      if (!edit) {
+        this.updateSizeBadge(root);
+        return;
+      }
       const before = docLines(view);
       this.b.write(view, before, applyEdits(before, [edit]), undefined, { from: p.from, idx: 0 });
     };
@@ -692,6 +715,7 @@ export class WidgetHost {
         c.style.setProperty("--ggi-grow", String(grow));
         c.style.setProperty("--ggi-ar", String(ratios[k]));
       });
+      this.updateSizeBadge(root);
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
@@ -1012,18 +1036,107 @@ export class WidgetHost {
       root.toggleClass("is-selected", on);
       root.querySelectorAll(".ggi-cell").forEach((c, i) => c.toggleClass("is-selected", on && sel.idx === i));
       if (on === had && (!on || hadIdx === String(sel.idx)) && (!on || root.querySelector(".ggi-toolbar"))) {
-        if (on) this.placeToolbar(view, root);
+        if (on) {
+          this.placeToolbar(view, root);
+          this.updateSizeBadge(root);
+        }
         continue;
       }
-      root.querySelectorAll(".ggi-toolbar, .ggi-handle, .ggi-gap").forEach((x) => x.remove());
+      root.querySelectorAll(".ggi-toolbar, .ggi-handle, .ggi-gap, .ggi-size").forEach((x) => x.remove());
       delete root.dataset.sel;
       if (!on || !p) continue;
       root.dataset.sel = String(sel.idx);
       this.toolbar(view, root, p);
       this.handles(root, p);
       this.placeToolbar(view, root);
+      this.updateSizeBadge(root);
     }
     void blocks;
+  }
+
+  /** 更新选中图片或拖动整组时的实时尺寸角标（纯视觉提示，pointer-events: none） */
+  private updateSizeBadge(root: HTMLElement): void {
+    const existing = root.querySelector<HTMLElement>(".ggi-size");
+    const fig = root.querySelector<HTMLElement>(".ggi-figure");
+    if (!root.hasClass("is-selected") || root.hasClass("is-source") || !fig) {
+      existing?.remove();
+      return;
+    }
+    const cells = Array.from(root.querySelectorAll<HTMLElement>(".ggi-cell"));
+    const isRow = cells.length > 1;
+    const isGroup = isRow && this.groupResizing.has(root);
+    let label: string | null = null;
+    let insideHost: HTMLElement;
+    let outsideHost: HTMLElement;
+    let boxW: number;
+    let boxH: number;
+    let refRect: DOMRect;
+    let cellEdge: "left" | "right" | "center" | null = null;
+    if (isGroup) {
+      const rowEls = Array.from(fig.querySelectorAll<HTMLElement>(":scope > .ggi-imgs"));
+      if (rowEls.length === 0) {
+        existing?.remove();
+        return;
+      }
+      const gap = parseFloat(getComputedStyle(root).getPropertyValue("--ggi-gap")) || 6;
+      const hasInnerCaps = !!fig.querySelector(":scope > .ggi-caps");
+      const figRect = fig.getBoundingClientRect();
+      const rowRects = rowEls.map((r) => r.getBoundingClientRect());
+      const sz = measureGroupSize(figRect.width, rowRects, gap, hasInnerCaps);
+      label = sz ? formatSizeLabel(sz.w, sz.h) : null;
+      const lastRect = rowRects[rowRects.length - 1];
+      insideHost = rowEls[rowEls.length - 1];
+      outsideHost = fig;
+      boxW = lastRect.width;
+      boxH = lastRect.height;
+      refRect = figRect;
+    } else {
+      const cell = cells[isRow ? Number(root.dataset.sel ?? 0) : 0];
+      const media = cell && !cell.hasClass("is-missing") ? mediaOf(cell) : null;
+      if (!cell || !media || !isMediaReady(media)) {
+        existing?.remove();
+        return;
+      }
+      const r = media.getBoundingClientRect();
+      label = formatSizeLabel(r.width, r.height);
+      insideHost = cell;
+      outsideHost = isRow ? cell : fig;
+      boxW = r.width;
+      boxH = r.height;
+      refRect = isRow ? cell.getBoundingClientRect() : fig.getBoundingClientRect();
+      if (isRow && cell.parentElement) {
+        const rowCells = Array.from(cell.parentElement.querySelectorAll<HTMLElement>(":scope > .ggi-cell"));
+        const pos = rowCells.indexOf(cell);
+        if (rowCells.length > 1 && pos >= 0) cellEdge = pos === 0 ? "left" : pos === rowCells.length - 1 ? "right" : "center";
+      }
+    }
+    if (!label) {
+      existing?.remove();
+      return;
+    }
+    const badge = existing ?? insideHost.createDiv({ cls: "ggi-size", attr: { "aria-hidden": "true" } });
+    if (badge.textContent !== label) badge.setText(label);
+    badge.toggleClass("is-group", isGroup);
+    const br = badge.getBoundingClientRect();
+    const mobile = root.ownerDocument.body.hasClass("is-mobile");
+    const outside = shouldPlaceOutside(boxW, boxH, br.width, br.height, mobile);
+    const host = outside ? outsideHost : insideHost;
+    if (badge.parentElement !== host) host.appendChild(badge);
+    let above = false;
+    let align: "left" | "right" | "center" = "left";
+    if (outside) {
+      const bar = root.querySelector<HTMLElement>(".ggi-toolbar");
+      above = !!bar && (bar.hasClass("is-below") || (bar.hasClass("is-at-cell") && bar.getBoundingClientRect().top >= refRect.bottom - 2));
+      if (cellEdge) align = cellEdge;
+      else if (root.hasClass("ggi-wrap-right") || root.hasClass("ggi-a-right")) align = "right";
+      else if (root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center")) align = "center";
+      else align = "left";
+    }
+    badge.toggleClass("is-outside", outside);
+    badge.toggleClass("is-above", outside && above);
+    badge.toggleClass("is-align-left", outside && align === "left");
+    badge.toggleClass("is-align-right", outside && align === "right");
+    badge.toggleClass("is-align-center", outside && align === "center");
   }
 
   /** 图片顶到编辑区上沿、上面放不下工具条：放到图片下面 */
@@ -1476,6 +1589,10 @@ function linkPath(img: { kind: string; target: string }): string {
 /** 按在视频画面（含原生播放条）上：交给浏览器，不选中、不拖 */
 function onVideo(el: HTMLElement): boolean {
   return el.instanceOf(HTMLVideoElement) && !!el.closest(".ggi-cell");
+}
+
+function isMediaReady(m: Media): boolean {
+  return m.instanceOf(HTMLVideoElement) ? m.readyState >= 1 && m.videoWidth > 0 && m.videoHeight > 0 : m.complete && m.naturalWidth > 0 && m.naturalHeight > 0;
 }
 
 function isBlank(el: HTMLElement): boolean {
