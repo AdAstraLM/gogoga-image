@@ -4,6 +4,8 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-29
+
 ### Added
 - Show live display dimensions (`width × height`) in a subtle, non-blocking corner badge when selecting an image or dragging to resize it in Live Preview (including single-image edges/corners, `⌘/Ctrl` + scroll wheel, side-by-side column dividers, and whole-group corners for rows and grids). On small images, the badge moves outside the image and clears the toolbar when it flips below.
 
@@ -409,7 +411,8 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 - Clean up unused images: review a list (thumbnail, path, size) first, then move the ones you tick to the trash per Obsidian's deletion setting. Images used in canvases, mentioned by file name in a note's text, or kept as the original of an annotated image are never listed.
 - Large image thumbnails: in Live Preview, large images far from the screen show a thumbnail and switch to the original as you scroll near; thumbnails live in the plugin's own cache folder, never in your notes or attachments.
 
-[Unreleased]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.35.0...HEAD
+[Unreleased]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.36.0...HEAD
+[0.36.0]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.35.0...0.36.0
 [0.35.0]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.34.1...0.35.0
 [0.34.1]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.34.0...0.34.1
 [0.34.0]: https://github.com/JackWeiGogoga/gogoga-image/compare/0.33.2...0.34.0

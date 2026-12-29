@@ -1,6 +1,12 @@
 // 构建时由 scripts/gen-whatsnew.mjs 从 CHANGELOG 生成，别直接改
 export const WHATS_NEW: { version: string; date: string; zh: string; en: string }[] = [
  {
+  "version": "0.36.0",
+  "date": "2026-12-29",
+  "zh": "### 新增\n- 实时预览中选中图片或拖动缩放时，显示当前的宽高尺寸角标（如 `420 × 280`）：支持单图拖左右边和四角、`⌘/Ctrl + 滚轮` 缩放、并排/拼图选中单格与拖列缝，以及拖动并排/拼图整组四角时实时显示整组宽高；角标不响应点击、不挡手柄和工具条，小图时会自动移到图外并避让翻到下方的工具条。\n\n### 修复\n- 修复在包含大量文字环绕图片的长笔记中，实时预览下编辑和滚动卡顿的问题。",
+  "en": "### Added\n- Show live display dimensions (`width × height`) in a subtle, non-blocking corner badge when selecting an image or dragging to resize it in Live Preview (including single-image edges/corners, `⌘/Ctrl` + scroll wheel, side-by-side column dividers, and whole-group corners for rows and grids). On small images, the badge moves outside the image and clears the toolbar when it flips below.\n\n### Fixed\n- Fixed lag when editing or scrolling in Live Preview on long notes with many wrapped images."
+ },
+ {
   "version": "0.35.0",
   "date": "2026-12-25",
   "zh": "### 新增\n- 图片库支持上传和粘贴图片（#23）：在图片库工具栏点「上传图片」选择一张或多张本机图片，或直接在图片库里粘贴图片，就能把图片直接存进库里而不用先插入笔记。保存时会按当前的文件名模板命名（没有对应笔记时会自动去掉空的 `{笔记名}` 和多余分隔符；模板含 `{输入}` 时会弹框询问）并按设置转换格式、压缩和缩小；当前筛选了具体文件夹时优先存到该文件夹，否则按保存位置模板或 Obsidian 附件位置保存。保存后新图会立即显示并选中，筛「未引用」时也能直接看到；在「其他附件」视图里粘贴图片会自动切回「图片」。即使关掉了笔记里的「粘贴、拖入图片时按模板命名」，图片库里的上传和粘贴依然可用；聚焦搜索框或看大图时粘贴不会被拦截。\n\n### 修复\n- 修复在 Obsidian 1.16 及以上版本中，当 Excalidraw 晚于本插件加载或重新启用时，实时预览选中图片无法调用 Excalidraw 的「标注图片」「裁剪图片」命令，以及在源码模式调用后图片排版注释残留的问题。",
@@ -53,11 +59,5 @@ export const WHATS_NEW: { version: string; date: string; zh: string; en: string 
   "date": "2026-12-15",
   "zh": "### 新增\n- 视频也能像图片一样排版（群友反馈）：`![[视频.mp4]]` 拖四个角调大小，宽度写进链接（`|300`）；对齐、文字环绕、题注、并排都和图片一样，视频和图片也能排在同一行。支持 mp4、webm、mov、mkv、ogv。点画面照常播放、暂停、拖进度条；要选中或挪位置，按住右上角的小把手。手机上这个把手在视频停着时淡淡地显示，播放时收起来，不挡画面。阅读视图里也按设好的宽度显示。裁剪、标注这些只对图片的功能，视频上不出现。开着 Media Extended 时，视频照旧由它的播放器显示，图片照常排版。",
   "en": "### Added\n- Videos can be laid out like images (user feedback). Drag the four corners of `![[video.mp4]]` to resize it; the width goes into the link (`|300`). Alignment, text wrap, captions and side by side work the same as for images, and a video can share a row with images. Supported formats: mp4, webm, mov, mkv and ogv. Clicking the picture still plays, pauses and seeks as usual; to select or move a video, use the small grip in its top-right corner. On phones the grip shows faintly while the video is stopped and hides while it plays, so it never covers the picture. Reading view uses the width you set, too. Image-only tools such as crop and annotate don't appear on videos. With Media Extended turned on, videos keep its player and only images are laid out here."
- },
- {
-  "version": "0.29.2",
-  "date": "2026-12-14",
-  "zh": "### 改进\n- 冲突提示加了「继续用它，关掉粘贴命名」（B 站用户反馈）：想接着用 Custom Attachment Location 这类附件插件时点一下，粘贴、命名交给它，排版、题注、标注照常用。设置页里也有这个按钮。\n\n### 修复\n- 关掉「粘贴、拖入图片时按模板命名」后，每次启动还是提示和别的附件插件冲突。现在关了就不算冲突；只有也改图片显示的插件才继续提示。",
-  "en": "### Changed\n- The conflict notice has a new button, Keep it, turn off paste naming (Bilibili feedback): click it to keep using an attachment plugin such as Custom Attachment Location. That plugin handles pasting and naming, while layout, captions and annotation here keep working. The button is in settings too.\n\n### Fixed\n- With \"Name pasted and dropped images with a template\" off, startup still reported a conflict with other attachment plugins. That no longer counts as a conflict; only plugins that also change how images display are still reported."
  }
 ];
