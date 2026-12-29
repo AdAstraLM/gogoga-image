@@ -610,6 +610,13 @@ export function applyEdits(lines: string[], edits: LineEdit[]): string[] {
   return out;
 }
 
+export const HEADING_RE = /^\s{0,3}#{1,6}(\s|$)/;
+const HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+
+function isWrapBreak(t: string): boolean {
+  return HEADING_RE.test(t) || HR_RE.test(t);
+}
+
 /**
  * 环绕从哪一行之后结束：n 段之后，或者下一个标题、分隔线（返回那一段开头的行号；到笔记末尾返回 -1）。
  * tail：n 段已经满了、笔记末尾隔着空行还有一个空行（点图片下面加出来的，见 belowWrap），那一行也算结束（实时预览里光标停在图片下面）
@@ -620,7 +627,7 @@ export function wrapEnd(lines: string[], b: Block, tail = false): number {
   let inPara = false;
   for (; i < lines.length; i++) {
     const t = lines[i];
-    if (/^\s{0,3}#{1,6}(\s|$)/.test(t) || /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(t)) return i;
+    if (isWrapBreak(t)) return i;
     if (t.trim() === "") {
       inPara = false;
       continue;
@@ -634,6 +641,33 @@ export function wrapEnd(lines: string[], b: Block, tail = false): number {
   const k = lines.length - 1;
   if (tail && b.meta.n && paras >= b.meta.n && k > lastLine(b) + 1 && lines[k].trim() === "" && lines[k - 1].trim() === "") return k;
   return -1;
+}
+
+/** 批量计算所有非列表环绕块的结束行号（倒序复用已扫区间，无 n 限制时整体线性时间） */
+export function wrapEnds(lines: string[], blocks: readonly Block[], tail = false): Map<Block, number> {
+  const out = new Map<Block, number>();
+  let scannedFrom = lines.length;
+  let nextBreak = -1;
+  for (let idx = blocks.length - 1; idx >= 0; idx--) {
+    const b = blocks[idx];
+    if (!b.meta.wrap || b.list) continue;
+    const start = lastLine(b) + 1;
+    if (b.meta.n || start > scannedFrom) {
+      out.set(b, wrapEnd(lines, b, tail));
+      continue;
+    }
+    let found = nextBreak;
+    for (let i = start; i < scannedFrom; i++) {
+      if (isWrapBreak(lines[i])) {
+        found = i;
+        break;
+      }
+    }
+    out.set(b, found);
+    nextBreak = found;
+    scannedFrom = start;
+  }
+  return out;
 }
 
 /**

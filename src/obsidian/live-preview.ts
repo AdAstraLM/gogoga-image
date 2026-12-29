@@ -13,7 +13,8 @@ import { EditorSelection, EditorState, type Extension, Prec, RangeSetBuilder, St
 import { isolateHistory } from "@codemirror/commands";
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import { editorInfoField, editorLivePreviewField } from "obsidian";
-import { belowWrap, type Block, collapseEdit, type Expanded, expandInline, findBlocks, lastLine, toReal, wrapEnd } from "../core/blocks";
+import { belowWrap, type Block, collapseEdit } from "../core/blocks";
+import { blockPositions, docLine, expanded, realLines, wrapLayout } from "../core/doc-layout";
 import { removeImg } from "../core/ops";
 import { nextListPrefix } from "../core/insert";
 import { imageEpoch, renderBlock } from "./render";
@@ -37,29 +38,14 @@ export const selectEffect = StateEffect.define<Selected | null>();
 /** 这次更新里的选区变化是我们放的（停在块旁边），别把选中清掉 */
 const keepSelected = StateEffect.define<null>();
 
-export function realLines(doc: Text): string[] {
-  const out: string[] = [];
-  for (let i = 1; i <= doc.lines; i++) out.push(doc.line(i).text);
-  return out;
-}
-
-/** 按块算的行：同一行挨着的几张图展开成并排（见 expandInline）。块、改动的行号都是这里的 */
-export function expanded(doc: Text): Expanded {
-  return expandInline(realLines(doc));
-}
+export { docLine, expanded, realLines };
 
 function docLines(doc: Text): string[] {
   return expanded(doc).lines;
 }
 
-/** 展开后第 k 行对应文档里哪一行 */
-export function docLine(doc: Text, k: number) {
-  return doc.line(Math.min(doc.lines, toReal(expanded(doc), k) + 1));
-}
-
 function positions(doc: Text): BlockPos[] {
-  const ex = expanded(doc);
-  return findBlocks(ex.lines).map((block) => ({ block, from: doc.line(ex.map[block.start] + 1).from + (block.imgs[0].prefix?.length ?? 0), to: doc.line(ex.map[lastLine(block)] + 1).to }));
+  return blockPositions(doc);
 }
 
 /** 文件里所有图片块的位置；不在实时预览、关了接管时为空 */
@@ -162,13 +148,15 @@ class WrapSpacer extends WidgetType {
   }
 }
 
+const wrapLiDeco = Decoration.line({ class: "ggi-wrap-li" });
+const wrapGapDeco = Decoration.line({ class: "ggi-wrap-gap" });
+
 function buildDeco(state: EditorState, blocks: BlockPos[], host: WidgetHost, pads: Map<number, number>, prev?: DecorationSet, lis?: Map<number, number>): DecorationSet {
   if (blocks.length === 0) return Decoration.none;
   const path = state.field(editorInfoField, false)?.file?.path ?? "";
   const doc = state.doc;
-  const lines = docLines(doc);
+  const layout = wrapLayout(doc, blocks);
   const items: { from: number; to: number; deco: Decoration }[] = [];
-  const wrapEnds = new Set<number>();
   for (const b of blocks) {
     let lastHeight = -1;
     prev?.between(b.from, b.to, (_f, _t, d) => {
@@ -185,31 +173,19 @@ function buildDeco(state: EditorState, blocks: BlockPos[], host: WidgetHost, pad
       continue;
     }
     items.push({ from: b.from, to: b.to, deco: Decoration.replace({ block: true, widget: new BlockWidget(b.block, state.sliceDoc(b.from, b.to), path, host, lastHeight) }) });
-    if (b.block.meta.wrap) {
-      const end = wrapEnd(lines, b.block, true);
-      if (end >= 0) wrapEnds.add(docLine(doc, end).from);
-      // 环绕范围里的列表行单独成块（样式里 display: flow-root）：整行排到图旁边，Obsidian 从行首量列表记号算悬挂缩进才对，
-      // 子项的缩进也在（普通的行里浮动的图会吃掉左内边距和制表符，缩进全没了）
-      const stop = end >= 0 ? docLine(doc, end).number - 1 : doc.lines;
-      for (let n = doc.lineAt(b.to).number + 1, k = 0; n <= stop && k < 300; n++, k++) {
-        const l = doc.line(n);
-        if (/^\s*([-*+]|\d{1,9}[.)])\s/.test(l.text)) items.push({ from: l.from, to: l.from, deco: Decoration.line({ class: "ggi-wrap-li" }) });
-      }
-      // Linter 在注释下面插的空行（图片 #2 第二轮）：占一行高，旁边第一行字就比图片低一行（阅读视图里本来就齐）。
-      // 收起来（样式里，光标进到这一行时照常显示），不改笔记
-      const next: number[] = [];
-      for (let n = doc.lineAt(b.to).number + 1; n <= doc.lines; n++) {
-        const l = doc.line(n);
-        if (l.text.trim() !== "") {
-          for (const from of next) items.push({ from, to: from, deco: Decoration.line({ class: "ggi-wrap-gap" }) });
-          break;
-        }
-        next.push(l.from);
-      }
-    }
   }
-  for (const from of wrapEnds) {
+  for (const from of layout.wrapSpacerFroms) {
     items.push({ from, to: from, deco: Decoration.widget({ block: true, side: -1, widget: new WrapSpacer(pads.get(from) ?? 0) }) });
+  }
+  // 环绕范围里的列表行单独成块（样式里 display: flow-root）：整行排到图旁边，Obsidian 从行首量列表记号算悬挂缩进才对，
+  // 子项的缩进也在（普通的行里浮动的图会吃掉左内边距和制表符，缩进全没了）
+  for (const from of layout.wrapLiFroms) {
+    items.push({ from, to: from, deco: wrapLiDeco });
+  }
+  // Linter 在注释下面插的空行（图片 #2 第二轮）：占一行高，旁边第一行字就比图片低一行（阅读视图里本来就齐）。
+  // 收起来（样式里，光标进到这一行时照常显示），不改笔记
+  for (const from of layout.wrapGapFroms) {
+    items.push({ from, to: from, deco: wrapGapDeco });
   }
   // 图片后面的列表行：Obsidian 按列表记号的位置算悬挂缩进，旁边有浮动的图时把图的宽度也算进去了（第一行钻到图下面、
   // 后面几行缩得很远）；取消环绕后它也不重算。量出来对不上的行按记号本身的宽度改（样式里 !important 盖过它写在行上的）
@@ -481,15 +457,27 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
     class {
       // 图片读完尺寸：环绕的图浮在外面、块高是 0，编辑器量不到几何变化，自己重量
       private readonly onLoad = (): void => this.schedule();
+      private readonly scrollKey = {};
+      // 滚动时只在选中图片时更新工具条位置，不重测全篇 spacer 与列表缩进
+      private readonly onScroll = (): void => {
+        if (!this.view.state.field(selField, false)) return;
+        this.view.requestMeasure({
+          key: this.scrollKey,
+          read: () => null,
+          write: (_v, view) => {
+            host.paint(view, view.state.field(selField), view.state.field(blocksField));
+          },
+        });
+      };
       constructor(readonly view: EditorView) {
         view.contentDOM.addEventListener("ggi-loaded", this.onLoad);
         // 滚动时工具条要不要翻到图片下面
-        view.scrollDOM.addEventListener("scroll", this.onLoad, { passive: true });
+        view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
         this.schedule();
       }
       destroy(): void {
         this.view.contentDOM.removeEventListener("ggi-loaded", this.onLoad);
-        this.view.scrollDOM.removeEventListener("scroll", this.onLoad);
+        this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
       }
       update(u: ViewUpdate): void {
         if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged || u.startState.field(selField, false) !== u.state.field(selField, false)) this.schedule();
@@ -506,7 +494,12 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
               return false;
             };
             const effects = [...(differs(view.state.field(padsField), pads) ? [padEffect.of(pads)] : []), ...(differs(view.state.field(lisField), lis) ? [liEffect.of(lis)] : [])];
-            if (effects.length) view.dom.win.setTimeout(() => view.dispatch({ effects }), 0);
+            if (effects.length) {
+              const doc = view.state.doc;
+              view.dom.win.setTimeout(() => {
+                if (view.dom.isConnected && view.state.doc === doc) view.dispatch({ effects });
+              }, 0);
+            }
           },
         });
       }
@@ -516,26 +509,42 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
   /** 从占位块顶部量到浮动外边距框底部。占位块顶部不随自己的高度或下一行的浮动避让变化。 */
   const measurePads = (view: EditorView): Map<number, number> => {
     const pads = new Map<number, number>();
-    const wraps = view.state.field(blocksField).filter((b) => b.block.meta.wrap && !b.block.list);
-    if (wraps.length === 0) return pads;
+    const blocks = view.state.field(blocksField);
+    if (blocks.length === 0) return pads;
+
+    const ends = wrapLayout(view.state.doc, blocks).wrapEnds;
+    if (ends.size === 0) return pads;
 
     const old = view.state.field(padsField);
     const spacers = new Map<number, HTMLElement>();
     for (const el of view.contentDOM.querySelectorAll<HTMLElement>(".ggi-wrap-spacer")) {
       if (el.closest(".cm-content") === view.contentDOM) spacers.set(view.posAtDOM(el), el);
     }
-    const doc = view.state.doc;
-    const ex = expanded(doc);
-    for (const b of wraps) {
-      const end = wrapEnd(ex.lines, b.block, true);
-      if (end < 0) continue;
-      const { from } = doc.line(toReal(ex, end) + 1);
+    let figures: Map<number, HTMLElement> | null = null;
+    for (const b of blocks) {
+      const endLine = ends.get(b.block);
+      if (!endLine) continue;
+      const from = endLine.from;
       const spacer = spacers.get(from);
-      const fig = host.figureOf(view, b.from);
       let need = old.get(from) ?? 0;
-      if (spacer && fig) {
-        const mb = parseFloat(getComputedStyle(fig).marginBottom) || 0;
-        need = Math.ceil(fig.getBoundingClientRect().bottom + mb + 4 - spacer.getBoundingClientRect().top);
+      if (spacer) {
+        if (!figures) {
+          figures = new Map<number, HTMLElement>();
+          for (const el of view.contentDOM.querySelectorAll<HTMLElement>(":scope > .ggi-lp")) {
+            const figEl = el.querySelector<HTMLElement>(".ggi-figure");
+            if (!figEl) continue;
+            try {
+              figures.set(view.posAtDOM(el), figEl);
+            } catch {
+              /* 已经拿下来的元素 */
+            }
+          }
+        }
+        const fig = figures.get(b.from);
+        if (fig) {
+          const mb = parseFloat(getComputedStyle(fig).marginBottom) || 0;
+          need = Math.ceil(fig.getBoundingClientRect().bottom + mb + 4 - spacer.getBoundingClientRect().top);
+        }
       }
       if (need > (pads.get(from) ?? 0)) pads.set(from, need);
     }
@@ -549,41 +558,37 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
    */
   const measureLists = (view: EditorView): Map<number, number> => {
     const out = new Map<number, number>();
+    const blocks = view.state.field(blocksField);
+    if (blocks.length === 0) return out;
+    const listLines = wrapLayout(view.state.doc, blocks).listLines;
+    if (listLines.length === 0) return out;
     const old = view.state.field(lisField);
-    const doc = view.state.doc;
-    const seen = new Set<number>();
-    for (const b of view.state.field(blocksField)) {
-      if (b.block.list) continue;
-      const first = doc.lineAt(b.to).number + 1;
-      for (let n = first; n <= doc.lines && n < first + 300; n++) {
-        const line = doc.line(n);
-        if (/^\s{0,3}#{1,6}(\s|$)/.test(line.text)) break;
-        if (seen.has(line.from) || !/^\s*([-*+]|\d{1,9}[.)])\s/.test(line.text)) continue;
-        seen.add(line.from);
-        if (line.to < view.viewport.from || line.from > view.viewport.to) {
-          const keep = old.get(line.from);
-          if (keep) out.set(line.from, keep);
-          continue;
-        }
-        let el: HTMLElement | null = null;
-        try {
-          const node = view.domAtPos(line.from).node;
-          el = (node.instanceOf(HTMLElement) ? node : node.parentElement)?.closest<HTMLElement>(".cm-line") ?? null;
-        } catch {
-          el = null;
-        }
-        if (!el) continue;
-        let w = 0;
-        for (const c of Array.from(el.children)) {
-          // 行首的折叠按钮、部件占位是零宽的，跳过
-          if (/(^|\s)(cm-fold-indicator|cm-widgetBuffer)(\s|$)/.test(c.className)) continue;
-          if (!/(^|\s)(cm-formatting-list|cm-hmd-list-indent)(\s|$)/.test(c.className)) break;
-          w += c.getBoundingClientRect().width;
-        }
-        const theirs = parseFloat(el.style.paddingInlineStart);
-        if (!(w > 0) || !Number.isFinite(theirs)) continue;
-        if (Math.abs(theirs - w) > 2) out.set(line.from, Math.round(w * 100) / 100);
+    const vpFrom = view.viewport.from;
+    const vpTo = view.viewport.to;
+    for (const line of listLines) {
+      if (line.to < vpFrom || line.from > vpTo) {
+        const keep = old.get(line.from);
+        if (keep) out.set(line.from, keep);
+        continue;
       }
+      let el: HTMLElement | null = null;
+      try {
+        const node = view.domAtPos(line.from).node;
+        el = (node.instanceOf(HTMLElement) ? node : node.parentElement)?.closest<HTMLElement>(".cm-line") ?? null;
+      } catch {
+        el = null;
+      }
+      if (!el) continue;
+      let w = 0;
+      for (const c of Array.from(el.children)) {
+        // 行首的折叠按钮、部件占位是零宽的，跳过
+        if (/(^|\s)(cm-fold-indicator|cm-widgetBuffer)(\s|$)/.test(c.className)) continue;
+        if (!/(^|\s)(cm-formatting-list|cm-hmd-list-indent)(\s|$)/.test(c.className)) break;
+        w += c.getBoundingClientRect().width;
+      }
+      const theirs = parseFloat(el.style.paddingInlineStart);
+      if (!(w > 0) || !Number.isFinite(theirs)) continue;
+      if (Math.abs(theirs - w) > 2) out.set(line.from, Math.round(w * 100) / 100);
     }
     return out;
   };
@@ -631,7 +636,7 @@ export function writeLines(view: EditorView, before: string[], after: string[], 
   // before 是展开后的行：换算回原文，没动的同一行多图照原样
   const real = realLines(view.state.doc);
   if (before.length !== real.length || before.some((l, i) => l !== real[i])) {
-    const ex = expandInline(real);
+    const ex = expanded(view.state.doc);
     after = collapseEdit(real, ex, after);
     before = real;
   }

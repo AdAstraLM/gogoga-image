@@ -7,6 +7,9 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 ### Added
 - Show live display dimensions (`width × height`) in a subtle, non-blocking corner badge when selecting an image or dragging to resize it in Live Preview (including single-image edges/corners, `⌘/Ctrl` + scroll wheel, side-by-side column dividers, and whole-group corners for rows and grids). On small images, the badge moves outside the image and clears the toolbar when it flips below.
 
+### Fixed
+- Fixed lag when editing or scrolling in Live Preview on long notes with many wrapped images.
+
 ## [0.35.0] - 2026-12-25
 
 ### Added
