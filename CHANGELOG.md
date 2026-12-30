@@ -4,6 +4,12 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Add subtle snap guides at 25%, 50%, 75%, and 100% of content width when resizing single images or side-by-side/collage groups, show the snapped percentage in the size badge, and hold `Alt`/`Option` to temporarily bypass snapping
+
+### Improved
+- Expand the left/right resize handle hit area along the full side edges of selected images (avoiding the four corners) while keeping the centered compact visual bar
+
 ## [0.36.0] - 2026-12-29
 
 ### Added
