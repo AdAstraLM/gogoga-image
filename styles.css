@@ -115,11 +115,29 @@
 .markdown-source-view .cm-content > .ggi-lp.ggi-block:first-child > .ggi-insert { top: 0; height: 0.35em; }
 .ggi-lp > .ggi-insert::after { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - 1px); height: 2px; border-radius: 1px; background: var(--interactive-accent); opacity: 0; transition: opacity 0.12s; }
 .ggi-lp > .ggi-insert:hover::after { opacity: 1; }
-.ggi-handle { position: absolute; top: 50%; width: 8px; height: 44px; margin-top: -22px; z-index: 4; border-radius: 4px; background: var(--interactive-accent); border: 2px solid var(--background-primary); cursor: ew-resize; }
-.ggi-handle.is-left { left: -6px; }
-.ggi-handle.is-right { right: -6px; }
-/* 四个角：小方块，按比例缩放 */
-.ggi-handle.is-corner { top: auto; width: 10px; height: 10px; margin-top: 0; border-radius: 2px; }
+.ggi-handle { position: absolute; z-index: 4; box-sizing: border-box; cursor: ew-resize; }
+/* 左右缩放手柄：透明热区覆盖整条边缘（上下让出四个角，水平避开图内角标与视频把手），视觉仍保持居中短胶囊 */
+.ggi-handle.is-left, .ggi-handle.is-right { top: min(10px, 25%); bottom: min(10px, 25%); width: 14px; background: transparent; border: none; }
+.ggi-handle.is-left { left: -9px; }
+.ggi-handle.is-right { right: -9px; }
+.ggi-handle.is-left::after, .ggi-handle.is-right::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  box-sizing: border-box;
+  width: 8px;
+  height: min(44px, 100%);
+  transform: translate(-50%, -50%);
+  border-radius: 4px;
+  background: var(--interactive-accent);
+  border: 2px solid var(--background-primary);
+  pointer-events: none;
+  transition: transform 0.12s ease;
+}
+.ggi-handle.is-left:hover::after, .ggi-handle.is-right:hover::after { transform: translate(-50%, -50%) scaleY(1.06); }
+/* 四个角：小方块，按比例缩放（层级高于左右边缘热区） */
+.ggi-handle.is-corner { top: auto; width: 10px; height: 10px; z-index: 5; border-radius: 2px; background: var(--interactive-accent); border: 2px solid var(--background-primary); }
 .ggi-handle.is-tl { top: -6px; left: -6px; cursor: nwse-resize; }
 .ggi-handle.is-br { bottom: -6px; right: -6px; cursor: nwse-resize; }
 .ggi-handle.is-tr { top: -6px; right: -6px; cursor: nesw-resize; }
@@ -217,10 +235,11 @@
 .is-mobile .ggi-toolbar > button.ggi-tb-btn svg { width: 18px; height: 18px; }
 /* 手机上的拖动手柄：手指按住它拖不滚动页面 */
 .ggi-toolbar > button.ggi-tb-drag { touch-action: none; cursor: grab; }
-.is-mobile .ggi-handle { width: 14px; height: 56px; margin-top: -28px; }
-.is-mobile .ggi-handle.is-left { left: -9px; }
-.is-mobile .ggi-handle.is-right { right: -9px; }
-.is-mobile .ggi-handle.is-corner { width: 16px; height: 16px; margin-top: 0; }
+.is-mobile .ggi-handle.is-left, .is-mobile .ggi-handle.is-right { top: min(14px, 25%); bottom: min(14px, 25%); width: 20px; }
+.is-mobile .ggi-handle.is-left { left: -12px; }
+.is-mobile .ggi-handle.is-right { right: -12px; }
+.is-mobile .ggi-handle.is-left::after, .is-mobile .ggi-handle.is-right::after { width: 14px; height: min(56px, 100%); border-radius: 7px; }
+.is-mobile .ggi-handle.is-corner { width: 16px; height: 16px; }
 .is-mobile .ggi-handle.is-tl { top: -9px; left: -9px; }
 .is-mobile .ggi-handle.is-br { bottom: -9px; right: -9px; }
 .is-mobile .ggi-handle.is-tr { top: -9px; right: -9px; }
