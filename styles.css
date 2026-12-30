@@ -174,6 +174,18 @@
 .ggi-size.is-outside.is-align-right { left: auto; right: 0; transform: none; }
 .ggi-size.is-outside.is-align-center { left: 50%; right: auto; transform: translateX(-50%); }
 .ggi-lp.is-dragging .ggi-size { display: none; }
+.ggi-size.is-snapped { border-color: color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border)); }
+.ggi-snap-guide {
+  position: absolute;
+  top: var(--ggi-guide-top, 0px);
+  left: var(--ggi-guide-x, 0px);
+  height: var(--ggi-guide-h, 100%);
+  width: 0;
+  border-left: 1px dashed var(--interactive-accent);
+  opacity: 0.45;
+  z-index: 3;
+  pointer-events: none;
+}
 
 /* ---------- 拖动 ---------- */
 .ggi-ghost { position: fixed; left: 0; top: 0; z-index: var(--layer-dragged-item, 80); width: 120px; pointer-events: none; opacity: 0.85; border-radius: 6px; overflow: hidden; box-shadow: var(--shadow-l); transform: translate(calc(var(--x) + 12px), calc(var(--y) + 12px)); }
@@ -354,7 +366,7 @@
 .modal.ggi-annot { position: relative; }
 
 /* 显示源码：图片块原地换成文字框 */
-.ggi-lp.is-source .ggi-figure, .ggi-lp.is-source .ggi-toolbar, .ggi-lp.is-source .ggi-handle, .ggi-lp.is-source .ggi-size { display: none !important; }
+.ggi-lp.is-source .ggi-figure, .ggi-lp.is-source .ggi-toolbar, .ggi-lp.is-source .ggi-handle, .ggi-lp.is-source .ggi-size, .ggi-lp.is-source .ggi-snap-guide { display: none !important; }
 .ggi-lp textarea.ggi-src {
   display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden; margin: 2px 0;
   padding: 6px 8px; border-radius: var(--radius-s, 4px); border: 1px solid var(--interactive-accent);

@@ -12,6 +12,7 @@ import { arrange, joinRow, MAX_ROW, mergeNext, mergeNextIsRow, moveTo, newRow, n
 import { altCaption, blockId, captionText, MAX_GRID, placeBid, rowOfImg, rowsOf } from "../core/blocks";
 import { t } from "../i18n";
 import { formatSizeLabel, measureGroupSize, shouldPlaceOutside } from "../core/size-label";
+import { resolveMaxWidth, type SnapAlign, snapGuideX, type SnapStop, snapWidth } from "../core/resize-snap";
 import { type BlockPos, docLine, expanded, type Selected } from "./live-preview";
 import { defaultAlign, imgFile, imgSrc, isCaptionAlt, type Media, mediaOf } from "./render";
 import { AnnotateModal, type AnnotPrefs } from "./annotate-modal";
@@ -50,6 +51,7 @@ export class WidgetHost {
   private b!: Bound;
   private heights = new WeakMap<object, number>();
   private groupResizing = new WeakSet<HTMLElement>();
+  private activeSnap = new WeakMap<HTMLElement, SnapStop>();
   private blocksOf: (view: EditorView) => BlockPos[];
 
   /** 测试用：最近打开的编辑、标注弹窗 */
@@ -565,6 +567,49 @@ export class WidgetHost {
     if (best) this.b.select(view, (best as { p: BlockPos }).p, (best as { i: number }).i);
   }
 
+  private contentWidth(view: EditorView): number {
+    const r = view.contentDOM.getBoundingClientRect();
+    const cs = getComputedStyle(view.contentDOM);
+    const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    return Math.max(0, r.width - pad);
+  }
+
+  private snapAlignOf(root: HTMLElement, list = false): SnapAlign {
+    if (list) return "left";
+    if (root.hasClass("ggi-wrap-right") || root.hasClass("ggi-a-right")) return "right";
+    if (root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center")) return "center";
+    return "left";
+  }
+
+  private clearSnap(root: HTMLElement): void {
+    this.activeSnap.delete(root);
+    root.querySelector(".ggi-snap-guide")?.remove();
+  }
+
+  private renderSnapGuide(
+    root: HTMLElement,
+    fig: HTMLElement,
+    align: SnapAlign,
+    containerWidth: number,
+    snap: SnapStop | null,
+    draggingLeft: boolean,
+    originOffset = 0,
+  ): void {
+    if (!snap) {
+      this.clearSnap(root);
+      return;
+    }
+    this.activeSnap.set(root, snap);
+    const guide = root.querySelector<HTMLElement>(".ggi-snap-guide") ?? root.createDiv({ cls: "ggi-snap-guide", attr: { "aria-hidden": "true" } });
+    guide.dataset.snap = String(snap.percent);
+    const rr = root.getBoundingClientRect();
+    const fr = fig.getBoundingClientRect();
+    const x = snapGuideX(align, containerWidth, snap.width, draggingLeft, originOffset);
+    guide.style.setProperty("--ggi-guide-x", `${Math.round(x)}px`);
+    guide.style.setProperty("--ggi-guide-top", `${Math.round(fr.top - rr.top - 6)}px`);
+    guide.style.setProperty("--ggi-guide-h", `${Math.round(fr.height + 12)}px`);
+  }
+
   /** 拖单图左右边改宽度；居中时两边一起变 */
   private resize(view: EditorView, root: HTMLElement, p: BlockPos, handle: HTMLElement, e: PointerEvent): void {
     e.preventDefault();
@@ -573,40 +618,69 @@ export class WidgetHost {
     const cell = root.querySelector<HTMLElement>(".ggi-cell");
     const img = mediaOf(cell);
     if (!cell || !img) return;
+    const fig = root.querySelector<HTMLElement>(".ggi-figure");
     const doc = root.ownerDocument;
-    // 左右两条边、四个角（群友：多数软件拖角改大小，习惯了）。图片只存宽度、按比例缩放：
+    // 左右两条边、四个角。图片只存宽度、按比例缩放：
     // 拖角时横竖两个方向都算，取动得多的那个（竖着拖按宽高比换成宽度）
     const left = handle.hasClass("is-left") || handle.hasClass("is-tl") || handle.hasClass("is-bl");
     const vy = handle.hasClass("is-tl") || handle.hasClass("is-tr") ? -1 : handle.hasClass("is-bl") || handle.hasClass("is-br") ? 1 : 0;
-    const center = root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center");
+    const center = !p.block.list && (root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center"));
+    const align = this.snapAlignOf(root, p.block.list);
     const box = img.getBoundingClientRect();
     const w0 = box.width;
     const ratio = box.height > 0 ? w0 / box.height : 1;
-    // 列表图的部件和图一样宽：最大到这一行的右边
+    // 列表图以内容区宽为 100% 基准、最大到这一行右边；普通图（含环绕）再按 CSS max-width 收敛上限
     const line = p.block.list ? root.closest<HTMLElement>(".cm-line") : null;
-    const max = line ? line.getBoundingClientRect().right - parseFloat(getComputedStyle(line).paddingRight || "0") - img.getBoundingClientRect().left : root.getBoundingClientRect().width;
+    const pageWidth = p.block.list ? this.contentWidth(view) : root.getBoundingClientRect().width;
+    const max = p.block.list
+      ? Math.max(32, line ? line.getBoundingClientRect().right - parseFloat(getComputedStyle(line).paddingRight || "0") - box.left : pageWidth)
+      : Math.max(32, fig ? resolveMaxWidth(pageWidth, getComputedStyle(fig).maxWidth, pageWidth) : pageWidth);
+    const originOffset = p.block.list ? box.left - root.getBoundingClientRect().left : 0;
     const x0 = e.clientX;
     const y0 = e.clientY;
+    let lastX = x0;
+    let lastY = y0;
+    let moved = false;
     let w = w0;
     root.addClass("is-resizing");
-    // 没写过宽度的图（刚粘进来的截图）格子上没有 has-w，--ggi-w 不起作用：拖的时候不跟手，松手才一下变小（B 站 全国學霸代表）
+    // 没写过宽度的图（刚粘进来的截图）格子上没有 has-w，--ggi-w 不起作用：拖动时临时加上以便实时跟手
     const hadW = cell.hasClass("has-w");
     cell.addClass("has-w");
-    const move = (ev: MouseEvent): void => {
-      const byX = (ev.clientX - x0) * (left ? -1 : 1) * (center ? 2 : 1);
+    const apply = (clientX: number, clientY: number, altKey: boolean): void => {
+      lastX = clientX;
+      lastY = clientY;
+      moved = true;
+      const byX = (clientX - x0) * (left ? -1 : 1) * (center ? 2 : 1);
       // 竖着拖：图的上边不动，下边跟着鼠标走，不用像横向居中那样乘 2
-      const byY = vy ? (ev.clientY - y0) * vy * ratio : 0;
-      const dx = Math.abs(byY) > Math.abs(byX) ? byY : byX;
-      w = Math.max(32, Math.min(max, w0 + dx));
+      const byY = vy ? (clientY - y0) * vy * ratio : 0;
+      const useY = Math.abs(byY) > Math.abs(byX);
+      const dx = useY ? byY : byX;
+      const res = snapWidth(w0 + dx, {
+        baseWidth: pageWidth,
+        minWidth: 32,
+        maxWidth: max,
+        pointerScale: !useY && center ? 2 : 1,
+        disabled: altKey,
+      });
+      w = res.width;
       cell.style.setProperty("--ggi-w", `${Math.round(w)}px`);
       cell.style.removeProperty("--ggi-h");
+      if (fig) this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, originOffset);
+      else this.clearSnap(root);
       this.updateSizeBadge(root);
+    };
+    const move = (ev: PointerEvent): void => apply(ev.clientX, ev.clientY, ev.altKey);
+    const mod = (ev: KeyboardEvent): void => {
+      if (ev.key === "Alt" && moved) apply(lastX, lastY, ev.altKey);
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
       doc.removeEventListener("pointerup", up, true);
       doc.removeEventListener("pointercancel", up, true);
+      doc.removeEventListener("keydown", mod, true);
+      doc.removeEventListener("keyup", mod, true);
       root.removeClass("is-resizing");
+      this.clearSnap(root);
       if (Math.abs(w - w0) < 2) {
         if (!hadW) {
           cell.removeClass("has-w");
@@ -624,6 +698,8 @@ export class WidgetHost {
     doc.addEventListener("pointermove", move, true);
     doc.addEventListener("pointerup", up, true);
     doc.addEventListener("pointercancel", up, true);
+    doc.addEventListener("keydown", mod, true);
+    doc.addEventListener("keyup", mod, true);
   }
 
   /**
@@ -637,6 +713,8 @@ export class WidgetHost {
     const left = handle.hasClass("is-tl") || handle.hasClass("is-bl");
     const vy = handle.hasClass("is-tl") || handle.hasClass("is-tr") ? -1 : 1;
     const center = root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center");
+    const align = this.snapAlignOf(root, false);
+    const pageWidth = root.getBoundingClientRect().width;
     const w0 = fig.getBoundingClientRect().width;
     const rows = Array.from(fig.querySelectorAll<HTMLElement>(":scope > .ggi-imgs"));
     const h0 = rows.reduce((a, r) => a + r.getBoundingClientRect().height, 0);
@@ -648,24 +726,46 @@ export class WidgetHost {
     if (had) fig.style.setProperty("--ggi-row-w", had);
     const x0 = e.clientX;
     const y0 = e.clientY;
+    let lastX = x0;
+    let lastY = y0;
+    let moved = false;
     let w = w0;
     root.addClass("is-resizing");
     this.groupResizing.add(root);
     this.updateSizeBadge(root);
-    const move = (ev: MouseEvent): void => {
-      const byX = (ev.clientX - x0) * (left ? -1 : 1) * (center ? 2 : 1);
-      const byY = (ev.clientY - y0) * vy * ratio;
-      const dx = Math.abs(byY) > Math.abs(byX) ? byY : byX;
-      w = Math.max(80, Math.min(max, w0 + dx));
+    const apply = (clientX: number, clientY: number, altKey: boolean): void => {
+      lastX = clientX;
+      lastY = clientY;
+      moved = true;
+      const byX = (clientX - x0) * (left ? -1 : 1) * (center ? 2 : 1);
+      const byY = (clientY - y0) * vy * ratio;
+      const useY = Math.abs(byY) > Math.abs(byX);
+      const dx = useY ? byY : byX;
+      const res = snapWidth(w0 + dx, {
+        baseWidth: pageWidth,
+        minWidth: 80,
+        maxWidth: max,
+        pointerScale: !useY && center ? 2 : 1,
+        disabled: altKey,
+      });
+      w = res.width;
       fig.style.setProperty("--ggi-row-w", `${Math.round(w)}px`);
+      this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, 0);
       this.updateSizeBadge(root);
+    };
+    const move = (ev: PointerEvent): void => apply(ev.clientX, ev.clientY, ev.altKey);
+    const mod = (ev: KeyboardEvent): void => {
+      if (ev.key === "Alt" && moved) apply(lastX, lastY, ev.altKey);
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
       doc.removeEventListener("pointerup", up, true);
       doc.removeEventListener("pointercancel", up, true);
+      doc.removeEventListener("keydown", mod, true);
+      doc.removeEventListener("keyup", mod, true);
       root.removeClass("is-resizing");
       this.groupResizing.delete(root);
+      this.clearSnap(root);
       if (Math.abs(w - w0) < 2) {
         this.updateSizeBadge(root);
         return;
@@ -681,6 +781,8 @@ export class WidgetHost {
     doc.addEventListener("pointermove", move, true);
     doc.addEventListener("pointerup", up, true);
     doc.addEventListener("pointercancel", up, true);
+    doc.addEventListener("keydown", mod, true);
+    doc.addEventListener("keyup", mod, true);
   }
 
   /** 拖并排两张图之间的缝：左右两张一大一小，各自整张按比例缩放（不裁切）；双击恢复等高排满 */
@@ -1042,7 +1144,8 @@ export class WidgetHost {
         }
         continue;
       }
-      root.querySelectorAll(".ggi-toolbar, .ggi-handle, .ggi-gap, .ggi-size").forEach((x) => x.remove());
+      root.querySelectorAll(".ggi-toolbar, .ggi-handle, .ggi-gap, .ggi-size, .ggi-snap-guide").forEach((x) => x.remove());
+      this.activeSnap.delete(root);
       delete root.dataset.sel;
       if (!on || !p) continue;
       root.dataset.sel = String(sel.idx);
@@ -1065,6 +1168,7 @@ export class WidgetHost {
     const cells = Array.from(root.querySelectorAll<HTMLElement>(".ggi-cell"));
     const isRow = cells.length > 1;
     const isGroup = isRow && this.groupResizing.has(root);
+    const snap = this.activeSnap.get(root) ?? null;
     let label: string | null = null;
     let insideHost: HTMLElement;
     let outsideHost: HTMLElement;
@@ -1083,7 +1187,7 @@ export class WidgetHost {
       const figRect = fig.getBoundingClientRect();
       const rowRects = rowEls.map((r) => r.getBoundingClientRect());
       const sz = measureGroupSize(figRect.width, rowRects, gap, hasInnerCaps);
-      label = sz ? formatSizeLabel(sz.w, sz.h) : null;
+      label = sz ? formatSizeLabel(sz.w, sz.h, snap?.percent) : null;
       const lastRect = rowRects[rowRects.length - 1];
       insideHost = rowEls[rowEls.length - 1];
       outsideHost = fig;
@@ -1098,7 +1202,7 @@ export class WidgetHost {
         return;
       }
       const r = media.getBoundingClientRect();
-      label = formatSizeLabel(r.width, r.height);
+      label = formatSizeLabel(r.width, r.height, snap?.percent);
       insideHost = cell;
       outsideHost = isRow ? cell : fig;
       boxW = r.width;
@@ -1117,6 +1221,7 @@ export class WidgetHost {
     const badge = existing ?? insideHost.createDiv({ cls: "ggi-size", attr: { "aria-hidden": "true" } });
     if (badge.textContent !== label) badge.setText(label);
     badge.toggleClass("is-group", isGroup);
+    badge.toggleClass("is-snapped", !!snap);
     const br = badge.getBoundingClientRect();
     const mobile = root.ownerDocument.body.hasClass("is-mobile");
     const outside = shouldPlaceOutside(boxW, boxH, br.width, br.height, mobile);

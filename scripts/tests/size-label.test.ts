@@ -12,6 +12,20 @@ test("formatSizeLabel：正常四舍五入，非法或非正尺寸返回 null", 
   assert.equal(formatSizeLabel(100, Number.POSITIVE_INFINITY), null);
 });
 
+test("formatSizeLabel：吸附比例后缀仅在传入有效正百分比时附加", () => {
+  assert.equal(formatSizeLabel(175, 110, 25), "175 × 110 · 25%");
+  assert.equal(formatSizeLabel(350, 220, 50), "350 × 220 · 50%");
+  assert.equal(formatSizeLabel(525, 330, 75), "525 × 330 · 75%");
+  assert.equal(formatSizeLabel(700, 440, 100), "700 × 440 · 100%");
+  assert.equal(formatSizeLabel(350, 220, 49.6), "350 × 220 · 50%");
+  assert.equal(formatSizeLabel(350, 220, null), "350 × 220");
+  assert.equal(formatSizeLabel(350, 220, undefined), "350 × 220");
+  assert.equal(formatSizeLabel(350, 220, 0), "350 × 220");
+  assert.equal(formatSizeLabel(350, 220, -25), "350 × 220");
+  assert.equal(formatSizeLabel(350, 220, Number.NaN), "350 × 220");
+  assert.equal(formatSizeLabel(0, 220, 50), null);
+});
+
 test("shouldPlaceOutside：小图、细长条图、移动端加大手柄留白与大文字角标防溢出", () => {
   // 正常图片放图内
   assert.equal(shouldPlaceOutside(300, 225, 64, 20, false), false);
