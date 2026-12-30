@@ -1,6 +1,12 @@
 // 构建时由 scripts/gen-whatsnew.mjs 从 CHANGELOG 生成，别直接改
 export const WHATS_NEW: { version: string; date: string; zh: string; en: string }[] = [
  {
+  "version": "0.37.0",
+  "date": "2026-12-30",
+  "zh": "### 新增\n- 拖拽缩放图片及并排/拼图整组时新增页宽 25%、50%、75%、100% 轻量边缘吸附与虚线参考线，吸附时尺寸角标同步显示当前比例，按住 `Alt` / `Option` 可临时跳过吸附微调\n\n### 改进\n- 选中图片后的左右缩放手柄触发热区扩展至整条左/右边缘（避开四个角），外观仍保持居中短条，大幅提升大图缩放手感",
+  "en": "### Added\n- Add subtle snap guides at 25%, 50%, 75%, and 100% of content width when resizing single images or side-by-side/collage groups, show the snapped percentage in the size badge, and hold `Alt`/`Option` to temporarily bypass snapping\n\n### Improved\n- Expand the left/right resize handle hit area along the full side edges of selected images (avoiding the four corners) while keeping the centered compact visual bar"
+ },
+ {
   "version": "0.36.0",
   "date": "2026-12-29",
   "zh": "### 新增\n- 实时预览中选中图片或拖动缩放时，显示当前的宽高尺寸角标（如 `420 × 280`）：支持单图拖左右边和四角、`⌘/Ctrl + 滚轮` 缩放、并排/拼图选中单格与拖列缝，以及拖动并排/拼图整组四角时实时显示整组宽高；角标不响应点击、不挡手柄和工具条，小图时会自动移到图外并避让翻到下方的工具条。\n\n### 修复\n- 修复在包含大量文字环绕图片的长笔记中，实时预览下编辑和滚动卡顿的问题。",
@@ -53,11 +59,5 @@ export const WHATS_NEW: { version: string; date: string; zh: string; en: string 
   "date": "2026-12-16",
   "zh": "### 改进\n- 阅读视图里单击图片用「看大图」打开（#15）：能缩放、拖动，左右切到这篇笔记里的其它图，替代 Obsidian 自带的点图放大。跟着设置「阅读视图、导出 PDF 时显示排版」走，关掉就恢复 Obsidian 原样。图片包在链接里时照旧打开链接；按着 ⌘/Ctrl 等修饰键点、白板里的嵌入、表格和脑图里的图不受影响。",
   "en": "### Improved\n- Clicking an image in Reading view now opens it in View image (#15): zoom, drag, and step through the note's other images with the arrows, instead of Obsidian's built-in zoom. It follows the **Show layout in Reading view and PDF export** setting; turn that off to get Obsidian's default back. Images inside links still follow the link, and clicks with ⌘/Ctrl or other modifier keys, embeds in canvases, and images in tables and mind maps are left alone."
- },
- {
-  "version": "0.30.0",
-  "date": "2026-12-15",
-  "zh": "### 新增\n- 视频也能像图片一样排版（群友反馈）：`![[视频.mp4]]` 拖四个角调大小，宽度写进链接（`|300`）；对齐、文字环绕、题注、并排都和图片一样，视频和图片也能排在同一行。支持 mp4、webm、mov、mkv、ogv。点画面照常播放、暂停、拖进度条；要选中或挪位置，按住右上角的小把手。手机上这个把手在视频停着时淡淡地显示，播放时收起来，不挡画面。阅读视图里也按设好的宽度显示。裁剪、标注这些只对图片的功能，视频上不出现。开着 Media Extended 时，视频照旧由它的播放器显示，图片照常排版。",
-  "en": "### Added\n- Videos can be laid out like images (user feedback). Drag the four corners of `![[video.mp4]]` to resize it; the width goes into the link (`|300`). Alignment, text wrap, captions and side by side work the same as for images, and a video can share a row with images. Supported formats: mp4, webm, mov, mkv and ogv. Clicking the picture still plays, pauses and seeks as usual; to select or move a video, use the small grip in its top-right corner. On phones the grip shows faintly while the video is stopped and hides while it plays, so it never covers the picture. Reading view uses the width you set, too. Image-only tools such as crop and annotate don't appear on videos. With Media Extended turned on, videos keep its player and only images are laid out here."
  }
 ];
