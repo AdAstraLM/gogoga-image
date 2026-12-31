@@ -12,7 +12,8 @@ import { arrange, joinRow, MAX_ROW, mergeNext, mergeNextIsRow, moveTo, newRow, n
 import { altCaption, blockId, captionText, MAX_GRID, placeBid, rowOfImg, rowsOf } from "../core/blocks";
 import { t } from "../i18n";
 import { formatSizeLabel, measureGroupSize, shouldPlaceOutside } from "../core/size-label";
-import { resolveMaxWidth, type SnapAlign, snapGuideX, type SnapStop, snapWidth } from "../core/resize-snap";
+import { buildAllSnapStops, resolveMaxWidth, type SnapAlign, snapGuideSpan, snapGuideX, type SnapRef, type SnapStop, snapWidth } from "../core/resize-snap";
+import { blankDragRange } from "../core/selection-clamp";
 import { type BlockPos, docLine, expanded, type Selected } from "./live-preview";
 import { defaultAlign, imgFile, imgSrc, isCaptionAlt, type Media, mediaOf } from "./render";
 import { AnnotateModal, type AnnotPrefs } from "./annotate-modal";
@@ -25,6 +26,7 @@ import { remoteLink } from "../core/remote";
 import { editMark, recordEdit } from "./edit-history";
 import { ResizeModal } from "./resize-modal";
 import { PerspectiveModal } from "./perspective-modal";
+import { UniformModal } from "./uniform-modal";
 import { copyBase64 } from "./files";
 
 type WriteFn = (view: EditorView, before: string[], after: string[], selection?: { anchor: number }, select?: Selected | null, extra?: StateEffect<unknown>[]) => void;
@@ -261,10 +263,17 @@ export class WidgetHost {
       openImageViewer(img, "ggi-lightbox", { close: t.closeImage, rotate: t.rotateView }, undefined, p ? this.gallery(view, p, this.cellIndex(e.target as HTMLElement)) : undefined);
     });
     root.addEventListener("contextmenu", (e) => {
+      const target = e.target as HTMLElement;
+      if (target.closest(".ggi-toolbar, .ggi-cap-input, .ggi-src")) return;
       const p = this.posOf(view, root);
       if (!p) return;
+      const main = view.state.selection.main;
+      const hasRange = !main.empty;
+      const inRange = hasRange && (root.hasClass("is-in-range") || (main.from < p.to && main.to > p.from));
+      if (inRange || isBlank(target)) return;
       e.preventDefault();
-      const idx = this.cellIndex(e.target as HTMLElement);
+      e.stopPropagation();
+      const idx = this.cellIndex(target);
       this.b.select(view, p, idx);
       this.openMenu(view, root, idx, e);
     });
@@ -344,28 +353,43 @@ export class WidgetHost {
     view.focus();
   }
 
-  /** 按在图片块的空白处：左边空白放到前一行末尾、右边放到后一行开头；拖动时选文字 */
+  /** 按在图片块的空白处：左边/上沿空白放到前一行末尾、右边/下沿放到后一行开头；拖动时选文字 */
   private blankDown(view: EditorView, root: HTMLElement, p: BlockPos, e: PointerEvent): void {
     if (e.pointerType === "touch") return;
     e.preventDefault();
     e.stopPropagation();
-    const fig = root.querySelector(".ggi-figure")?.getBoundingClientRect();
+    const fig = root.querySelector(".ggi-figure")?.getBoundingClientRect() ?? null;
     const len = view.state.doc.length;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const startedBefore = !!fig && (x0 < fig.left || y0 < fig.top);
     // 列表图是行内部件，光标能停在它前后；普通图片块挪到前一行末尾、后一行开头
-    const anchor = fig && e.clientX < fig.left ? (p.block.list || p.from === 0 ? p.from : p.from - 1) : p.block.list || p.to >= len ? p.to : p.to + 1;
+    const anchor = startedBefore ? (p.block.list || p.from === 0 ? p.from : p.from - 1) : p.block.list || p.to >= len ? p.to : p.to + 1;
     view.focus();
     view.dispatch({ selection: { anchor }, userEvent: "select.pointer", scrollIntoView: false });
     const doc = root.ownerDocument;
     // 挪过几像素才算拖选：按下后手抖一两像素（Windows 上按着不动也常来一次 pointermove）就从下一行开头选到图片前面，
     // 选区把图片包进去，像选中了图片、别的插件的文字格式条也冒出来（微信反馈 12-08）
-    const x0 = e.clientX;
-    const y0 = e.clientY;
     let dragging = false;
     const move = (ev: PointerEvent): void => {
       if (!dragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_START) return;
       dragging = true;
-      const head = view.posAtCoords({ x: ev.clientX, y: ev.clientY }, false);
-      view.dispatch({ selection: { anchor, head }, userEvent: "select.pointer", scrollIntoView: false });
+      const curFig = root.isConnected ? (root.querySelector(".ggi-figure")?.getBoundingClientRect() ?? fig) : fig;
+      const rawHead = view.posAtCoords({ x: ev.clientX, y: ev.clientY }, false);
+      const range = blankDragRange({
+        pFrom: p.from,
+        pTo: p.to,
+        docLen: view.state.doc.length,
+        list: !!p.block.list,
+        fig: curFig ? { left: curFig.left, right: curFig.right, top: curFig.top, bottom: curFig.bottom } : null,
+        x0,
+        y0,
+        x: ev.clientX,
+        y: ev.clientY,
+        rawHead,
+        blocks: this.blocksOf(view).filter((b) => !b.block.list),
+      });
+      view.dispatch({ selection: { anchor: range.anchor, head: range.head }, userEvent: "select.pointer", scrollIntoView: false });
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
@@ -586,6 +610,33 @@ export class WidgetHost {
     root.querySelector(".ggi-snap-guide")?.remove();
   }
 
+  /** 仅在 pointerdown 时一次性采集当前编辑器里其他已渲染图片块的几何快照，避免 pointermove 扫 DOM */
+  private collectSnapRefs(view: EditorView, selfRoot: HTMLElement): SnapRef[] {
+    const sr = selfRoot.getBoundingClientRect();
+    const selfFig = selfRoot.querySelector<HTMLElement>(".ggi-figure")?.getBoundingClientRect() ?? sr;
+    const selfCy = (selfFig.top + selfFig.bottom) / 2 - sr.top;
+    const out: SnapRef[] = [];
+    for (const el of roots(view)) {
+      if (el === selfRoot || !el.isConnected || el.hasClass("is-source")) continue;
+      const fig = el.querySelector<HTMLElement>(".ggi-figure");
+      if (!fig) continue;
+      const cells = Array.from(el.querySelectorAll<HTMLElement>(".ggi-cell"));
+      if (cells.length > 0 && cells.every((c) => c.hasClass("is-missing"))) continue;
+      const fr = fig.getBoundingClientRect();
+      if (fr.width <= 0 || fr.height <= 0) continue;
+      out.push({
+        left: fr.left - sr.left,
+        right: fr.right - sr.left,
+        centerX: (fr.left + fr.right) / 2 - sr.left,
+        width: fr.width,
+        top: fr.top - sr.top,
+        bottom: fr.bottom - sr.top,
+      });
+    }
+    out.sort((a, b) => Math.abs((a.top! + a.bottom!) / 2 - selfCy) - Math.abs((b.top! + b.bottom!) / 2 - selfCy));
+    return out.slice(0, 8);
+  }
+
   private renderSnapGuide(
     root: HTMLElement,
     fig: HTMLElement,
@@ -594,6 +645,8 @@ export class WidgetHost {
     snap: SnapStop | null,
     draggingLeft: boolean,
     originOffset = 0,
+    viewportTop?: number,
+    viewportBottom?: number,
   ): void {
     if (!snap) {
       this.clearSnap(root);
@@ -601,13 +654,25 @@ export class WidgetHost {
     }
     this.activeSnap.set(root, snap);
     const guide = root.querySelector<HTMLElement>(".ggi-snap-guide") ?? root.createDiv({ cls: "ggi-snap-guide", attr: { "aria-hidden": "true" } });
-    guide.dataset.snap = String(snap.percent);
+    const isRef = snap.kind !== "page";
+    const isEdgeOrCenter = snap.kind === "edge" || snap.kind === "center";
+    guide.dataset.snap = snap.kind === "page" ? String(snap.percent) : snap.kind;
+    guide.dataset.snapKind = snap.kind;
+    guide.toggleClass("is-ref", isRef);
     const rr = root.getBoundingClientRect();
     const fr = fig.getBoundingClientRect();
-    const x = snapGuideX(align, containerWidth, snap.width, draggingLeft, originOffset);
+    const x = isEdgeOrCenter && snap.guideX !== undefined ? snap.guideX : snapGuideX(align, containerWidth, snap.width, draggingLeft, originOffset);
+    const span = snapGuideSpan({
+      figTop: fr.top - rr.top,
+      figBottom: fr.bottom - rr.top,
+      refTop: isEdgeOrCenter ? snap.refTop : undefined,
+      refBottom: isEdgeOrCenter ? snap.refBottom : undefined,
+      viewportTop,
+      viewportBottom,
+    });
     guide.style.setProperty("--ggi-guide-x", `${Math.round(x)}px`);
-    guide.style.setProperty("--ggi-guide-top", `${Math.round(fr.top - rr.top - 6)}px`);
-    guide.style.setProperty("--ggi-guide-h", `${Math.round(fr.height + 12)}px`);
+    guide.style.setProperty("--ggi-guide-top", `${Math.round(span.top)}px`);
+    guide.style.setProperty("--ggi-guide-h", `${Math.round(span.height)}px`);
   }
 
   /** 拖单图左右边改宽度；居中时两边一起变 */
@@ -627,15 +692,29 @@ export class WidgetHost {
     const center = !p.block.list && (root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center"));
     const align = this.snapAlignOf(root, p.block.list);
     const box = img.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const figRect = fig ? fig.getBoundingClientRect() : box;
     const w0 = box.width;
     const ratio = box.height > 0 ? w0 / box.height : 1;
     // 列表图以内容区宽为 100% 基准、最大到这一行右边；普通图（含环绕）再按 CSS max-width 收敛上限
     const line = p.block.list ? root.closest<HTMLElement>(".cm-line") : null;
-    const pageWidth = p.block.list ? this.contentWidth(view) : root.getBoundingClientRect().width;
+    const pageWidth = p.block.list ? this.contentWidth(view) : rootRect.width;
     const max = p.block.list
       ? Math.max(32, line ? line.getBoundingClientRect().right - parseFloat(getComputedStyle(line).paddingRight || "0") - box.left : pageWidth)
       : Math.max(32, fig ? resolveMaxWidth(pageWidth, getComputedStyle(fig).maxWidth, pageWidth) : pageWidth);
-    const originOffset = p.block.list ? box.left - root.getBoundingClientRect().left : 0;
+    const originOffset = p.block.list ? box.left - rootRect.left : 0;
+    const selfCenterY = (figRect.top + figRect.bottom) / 2 - rootRect.top;
+    const refs = this.collectSnapRefs(view, root);
+    const scrollRect = view.scrollDOM.getBoundingClientRect();
+    const viewportTop = scrollRect.top - rootRect.top;
+    const viewportBottom = scrollRect.bottom - rootRect.top;
+    const stops = buildAllSnapStops({
+      baseWidth: pageWidth,
+      minWidth: 32,
+      maxWidth: max,
+      refs,
+      refCtx: { align, containerWidth: pageWidth, draggingLeft: left, originOffset, selfCenterY },
+    });
     const x0 = e.clientX;
     const y0 = e.clientY;
     let lastX = x0;
@@ -661,11 +740,12 @@ export class WidgetHost {
         maxWidth: max,
         pointerScale: !useY && center ? 2 : 1,
         disabled: altKey,
+        stops,
       });
       w = res.width;
       cell.style.setProperty("--ggi-w", `${Math.round(w)}px`);
       cell.style.removeProperty("--ggi-h");
-      if (fig) this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, originOffset);
+      if (fig) this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, originOffset, viewportTop, viewportBottom);
       else this.clearSnap(root);
       this.updateSizeBadge(root);
     };
@@ -714,8 +794,11 @@ export class WidgetHost {
     const vy = handle.hasClass("is-tl") || handle.hasClass("is-tr") ? -1 : 1;
     const center = root.hasClass("ggi-a-center") || (root.hasClass("ggi-a-auto") && defaultAlign(root) === "center");
     const align = this.snapAlignOf(root, false);
-    const pageWidth = root.getBoundingClientRect().width;
-    const w0 = fig.getBoundingClientRect().width;
+    const rootRect = root.getBoundingClientRect();
+    const pageWidth = rootRect.width;
+    const figRect = fig.getBoundingClientRect();
+    const w0 = figRect.width;
+    const selfCenterY = (figRect.top + figRect.bottom) / 2 - rootRect.top;
     const rows = Array.from(fig.querySelectorAll<HTMLElement>(":scope > .ggi-imgs"));
     const h0 = rows.reduce((a, r) => a + r.getBoundingClientRect().height, 0);
     const ratio = h0 > 0 ? w0 / h0 : 1;
@@ -724,6 +807,17 @@ export class WidgetHost {
     fig.style.removeProperty("--ggi-row-w");
     const max = fig.getBoundingClientRect().width;
     if (had) fig.style.setProperty("--ggi-row-w", had);
+    const refs = this.collectSnapRefs(view, root);
+    const scrollRect = view.scrollDOM.getBoundingClientRect();
+    const viewportTop = scrollRect.top - rootRect.top;
+    const viewportBottom = scrollRect.bottom - rootRect.top;
+    const stops = buildAllSnapStops({
+      baseWidth: pageWidth,
+      minWidth: 80,
+      maxWidth: max,
+      refs,
+      refCtx: { align, containerWidth: pageWidth, draggingLeft: left, originOffset: 0, selfCenterY },
+    });
     const x0 = e.clientX;
     const y0 = e.clientY;
     let lastX = x0;
@@ -747,10 +841,11 @@ export class WidgetHost {
         maxWidth: max,
         pointerScale: !useY && center ? 2 : 1,
         disabled: altKey,
+        stops,
       });
       w = res.width;
       fig.style.setProperty("--ggi-row-w", `${Math.round(w)}px`);
-      this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, 0);
+      this.renderSnapGuide(root, fig, align, pageWidth, res.snap, left, 0, viewportTop, viewportBottom);
       this.updateSizeBadge(root);
     };
     const move = (ev: PointerEvent): void => apply(ev.clientX, ev.clientY, ev.altKey);
@@ -905,6 +1000,7 @@ export class WidgetHost {
     (m as Menu & { addSections?: (s: string[]) => Menu }).addSections?.(["title", "image", "ggi-view", "ggi-edit", "ggi-layout"]);
     const img = p.block.imgs[idx];
     const sourcePath = this.path(view);
+    const note = this.app.vault.getFileByPath(sourcePath);
     const file = imgFile(this.app, img, sourcePath);
     const el = this.rootOf(view, p.from)?.querySelectorAll(".ggi-cell")[idx]?.querySelector("img");
     const lines = (): string[] => docLines(view);
@@ -966,7 +1062,6 @@ export class WidgetHost {
     const web = !file && img.kind === "md" && /^https?:\/\//i.test(img.target) ? img.target : null;
     if (web) {
       m.addItem((i) => i.setSection("ggi-view").setTitle(t.copyImageLink).setIcon("link").onClick(() => void navigator.clipboard.writeText(web).then(() => new Notice(t.copied))));
-      const note = this.app.vault.getFileByPath(sourcePath);
       if (note && !img.video) m.addItem((i) => i.setSection("ggi-edit").setTitle(t.downloadImage).setIcon("download").onClick(() => void this.localizeOne(note, web)));
     }
     m.addItem((i) =>
@@ -1078,6 +1173,15 @@ export class WidgetHost {
       m.addItem((i) => i.setSection("ggi-layout").setTitle(t.gridOneRow).setIcon("columns-3").onClick(() => this.restructure(view, (ls) => arrange(ls, p.block.start, MAX_ROW))));
     if (!p.block.list && nextMergeable(lines(), p.block.start))
       m.addItem((i) => i.setSection("ggi-layout").setTitle(mergeNextIsRow(lines(), p.block.start) ? t.mergeBelowRow : t.mergeBelow).setIcon(mergeNextIsRow(lines(), p.block.start) ? "columns-3" : "layout-grid").onClick(() => this.restructure(view, (ls) => mergeNext(ls, p.block.start))));
+    if (note) {
+      m.addItem((i) =>
+        i
+          .setSection("ggi-layout")
+          .setTitle(t.menuUniform)
+          .setIcon("ruler")
+          .onClick(() => new UniformModal(this.app, note).open()),
+      );
+    }
     const origin = img.kind === "wiki" || !/^[a-z][a-z0-9+.-]*:/i.test(img.target) ? originOf(linkPath(img), file) : undefined;
     if (origin) m.addItem((i) => i.setSection("ggi-layout").setTitle(t.backToRemote).setIcon("globe").onClick(() => this.toRemote(view, img.line, img.raw, origin)));
     // 原生：在新标签页打开、重命名……（并触发 file-menu，别的插件挂的项也在）
@@ -1187,7 +1291,7 @@ export class WidgetHost {
       const figRect = fig.getBoundingClientRect();
       const rowRects = rowEls.map((r) => r.getBoundingClientRect());
       const sz = measureGroupSize(figRect.width, rowRects, gap, hasInnerCaps);
-      label = sz ? formatSizeLabel(sz.w, sz.h, snap?.percent) : null;
+      label = sz ? formatSizeLabel(sz.w, sz.h, snapBadgeHint(snap)) : null;
       const lastRect = rowRects[rowRects.length - 1];
       insideHost = rowEls[rowEls.length - 1];
       outsideHost = fig;
@@ -1202,7 +1306,7 @@ export class WidgetHost {
         return;
       }
       const r = media.getBoundingClientRect();
-      label = formatSizeLabel(r.width, r.height, snap?.percent);
+      label = formatSizeLabel(r.width, r.height, snapBadgeHint(snap));
       insideHost = cell;
       outsideHost = isRow ? cell : fig;
       boxW = r.width;
@@ -1694,6 +1798,16 @@ function linkPath(img: { kind: string; target: string }): string {
 /** 按在视频画面（含原生播放条）上：交给浏览器，不选中、不拖 */
 function onVideo(el: HTMLElement): boolean {
   return el.instanceOf(HTMLVideoElement) && !!el.closest(".ggi-cell");
+}
+
+function snapBadgeHint(snap: SnapStop | null): number | string | null {
+  if (!snap) return null;
+  if (snap.kind === "page") return snap.percent ?? null;
+  if (snap.kind === "edge") return t.snapEdge;
+  if (snap.kind === "center") return t.snapCenter;
+  if (snap.kind === "same-width") return t.snapSameWidth;
+  if (snap.kind === "half-width") return t.snapHalfWidth;
+  return t.snapDoubleWidth;
 }
 
 function isMediaReady(m: Media): boolean {

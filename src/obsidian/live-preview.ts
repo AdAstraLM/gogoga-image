@@ -17,6 +17,7 @@ import { belowWrap, type Block, collapseEdit } from "../core/blocks";
 import { blockPositions, docLine, expanded, realLines, wrapLayout } from "../core/doc-layout";
 import { removeImg } from "../core/ops";
 import { nextListPrefix } from "../core/insert";
+import { clampPosOut } from "../core/selection-clamp";
 import { imageEpoch, renderBlock } from "./render";
 import type { WidgetHost } from "./widget";
 
@@ -116,8 +117,8 @@ class BlockWidget extends WidgetType {
     return root;
   }
 
-  ignoreEvent(): boolean {
-    return true;
+  ignoreEvent(e: Event): boolean {
+    return e.type !== "contextmenu";
   }
 
   get estimatedHeight(): number {
@@ -272,32 +273,18 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
       let moved = false;
       let append = false;
       const pointer = tr.isUserEvent("select.pointer");
-      // other：选区另一头。选区把整块包在里面、这一头正好落在块的边上（⌘A 全选时块在第一行、最后一行）就不挪，
-      // 不然全选选不到第一行的图，全选删除后图还在（群友 12-07）
-      const out = (pos: number, was: number, other?: number): number => {
-        let res = pos;
-        for (let guard = 0; guard < 8; guard++) {
-          const b = blockAt(blocks, res);
-          if (!b) break;
-          if (other !== undefined && ((res === b.from && other >= b.to) || (res === b.to && other <= b.from))) break;
-          moved = true;
-          const up = was > b.to || (was >= b.from && was <= b.to && pos < was);
-          if (up && b.from > 0) res = b.from - 1;
-          else if (b.to < doc.length) res = b.to + 1;
-          else if (b.from > 0 && !pointer) res = b.from - 1;
-          else {
-            append = true;
-            return doc.length + 1;
-          }
-        }
-        return res;
-      };
       const ranges = tr.state.selection.ranges.map((r, i) => {
         const p = prev.ranges[Math.min(i, prev.ranges.length - 1)];
         const wasHead = tr.docChanged ? tr.changes.mapPos(p.head) : p.head;
-        const head = out(r.head, wasHead, r.empty ? undefined : r.anchor);
-        const anchor = r.empty ? head : out(r.anchor, tr.docChanged ? tr.changes.mapPos(p.anchor) : p.anchor, head);
-        return EditorSelection.range(anchor, head);
+        const headRes = clampPosOut(blocks, doc.length, r.head, wasHead, pointer, r.empty ? undefined : r.anchor);
+        if (headRes.moved) moved = true;
+        if (headRes.append) append = true;
+        if (r.empty) return EditorSelection.range(headRes.pos, headRes.pos);
+        const wasAnchor = tr.docChanged ? tr.changes.mapPos(p.anchor) : p.anchor;
+        const anchorRes = clampPosOut(blocks, doc.length, r.anchor, wasAnchor, pointer, headRes.pos);
+        if (anchorRes.moved) moved = true;
+        if (anchorRes.append) append = true;
+        return EditorSelection.range(anchorRes.pos, headRes.pos);
       });
       if (!moved) return tr;
       const selection = EditorSelection.create(ranges, tr.state.selection.mainIndex);

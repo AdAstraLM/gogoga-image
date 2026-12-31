@@ -174,18 +174,20 @@
 .ggi-size.is-outside.is-align-right { left: auto; right: 0; transform: none; }
 .ggi-size.is-outside.is-align-center { left: 50%; right: auto; transform: translateX(-50%); }
 .ggi-lp.is-dragging .ggi-size { display: none; }
-.ggi-size.is-snapped { border-color: color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border)); }
+.ggi-size.is-snapped { border-color: var(--interactive-accent); }
 .ggi-snap-guide {
   position: absolute;
   top: var(--ggi-guide-top, 0px);
   left: var(--ggi-guide-x, 0px);
   height: var(--ggi-guide-h, 100%);
   width: 0;
-  border-left: 1px dashed var(--interactive-accent);
-  opacity: 0.45;
-  z-index: 3;
+  border-left: 2px dashed var(--interactive-accent);
+  opacity: 0.9;
+  filter: drop-shadow(0 0 1px var(--background-primary));
+  z-index: 4;
   pointer-events: none;
 }
+.ggi-snap-guide.is-ref { opacity: 0.95; }
 
 /* ---------- 拖动 ---------- */
 .ggi-ghost { position: fixed; left: 0; top: 0; z-index: var(--layer-dragged-item, 80); width: 120px; pointer-events: none; opacity: 0.85; border-radius: 6px; overflow: hidden; box-shadow: var(--shadow-l); transform: translate(calc(var(--x) + 12px), calc(var(--y) + 12px)); }

@@ -12,12 +12,18 @@ test("formatSizeLabel：正常四舍五入，非法或非正尺寸返回 null", 
   assert.equal(formatSizeLabel(100, Number.POSITIVE_INFINITY), null);
 });
 
-test("formatSizeLabel：吸附比例后缀仅在传入有效正百分比时附加", () => {
+test("formatSizeLabel：吸附比例与他图参考文字后缀", () => {
   assert.equal(formatSizeLabel(175, 110, 25), "175 × 110 · 25%");
   assert.equal(formatSizeLabel(350, 220, 50), "350 × 220 · 50%");
   assert.equal(formatSizeLabel(525, 330, 75), "525 × 330 · 75%");
   assert.equal(formatSizeLabel(700, 440, 100), "700 × 440 · 100%");
   assert.equal(formatSizeLabel(350, 220, 49.6), "350 × 220 · 50%");
+  assert.equal(formatSizeLabel(210, 75, "对齐边缘"), "210 × 75 · 对齐边缘");
+  assert.equal(formatSizeLabel(280, 100, "等宽"), "280 × 100 · 等宽");
+  assert.equal(formatSizeLabel(140, 50, "0.5×"), "140 × 50 · 0.5×");
+  assert.equal(formatSizeLabel(560, 200, "2×"), "560 × 200 · 2×");
+  assert.equal(formatSizeLabel(350, 220, "   "), "350 × 220");
+  assert.equal(formatSizeLabel(350, 220, ""), "350 × 220");
   assert.equal(formatSizeLabel(350, 220, null), "350 × 220");
   assert.equal(formatSizeLabel(350, 220, undefined), "350 × 220");
   assert.equal(formatSizeLabel(350, 220, 0), "350 × 220");

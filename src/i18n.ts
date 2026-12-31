@@ -366,6 +366,11 @@ const zh = {
   insertHint: (n: number) => `点选多张会并排（一行最多 ${n} 张，更多的排成多行拼图），按点的先后排。`,
   insertGo: "插入",
   insertGoN: (n: number) => `插入 ${n} 张`,
+  snapEdge: "对齐边缘",
+  snapCenter: "对齐中线",
+  snapSameWidth: "等宽",
+  snapHalfWidth: "0.5×",
+  snapDoubleWidth: "2×",
 };
 
 type Dict = { [K in keyof typeof zh]: (typeof zh)[K] };
@@ -736,6 +741,11 @@ const en: Dict = {
   insertHint: (n: number) => `Pick several to place them side by side (up to ${n} per row; more become a multi-row grid), in the order you click.`,
   insertGo: "Insert",
   insertGoN: (n: number) => `Insert ${n}`,
+  snapEdge: "Align edge",
+  snapCenter: "Align center",
+  snapSameWidth: "Same width",
+  snapHalfWidth: "0.5×",
+  snapDoubleWidth: "2×",
 };
 
 export const t: Dict = (() => {

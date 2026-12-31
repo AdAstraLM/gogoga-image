@@ -6,14 +6,18 @@ export interface RowRect {
   height: number;
 }
 
-/** 格式化显示尺寸（如 `420 × 280`；命中吸附时附带比例，如 `350 × 220 · 50%`）；宽高无效或四舍五入后 <= 0 时返回 null */
-export function formatSizeLabel(w: number, h: number, percent?: number | null): string | null {
+/** 格式化显示尺寸（如 `420 × 280`；命中吸附时附带比例或参考提示，如 `350 × 220 · 50%`、`210 × 75 · 对齐边缘`）；宽高无效或四舍五入后 <= 0 时返回 null */
+export function formatSizeLabel(w: number, h: number, hint?: number | string | null): string | null {
   if (!Number.isFinite(w) || !Number.isFinite(h)) return null;
   const rw = Math.round(w);
   const rh = Math.round(h);
   if (rw <= 0 || rh <= 0) return null;
-  if (percent !== undefined && percent !== null && Number.isFinite(percent) && percent > 0) {
-    return `${rw} × ${rh} · ${Math.round(percent)}%`;
+  if (typeof hint === "number" && Number.isFinite(hint) && hint > 0) {
+    return `${rw} × ${rh} · ${Math.round(hint)}%`;
+  }
+  if (typeof hint === "string") {
+    const label = hint.trim();
+    if (label) return `${rw} × ${rh} · ${label}`;
   }
   return `${rw} × ${rh}`;
 }
