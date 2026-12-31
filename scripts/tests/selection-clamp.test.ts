@@ -75,3 +75,15 @@ test("blankDragRange：右侧空白左下拖包含起点图，垂直下拖不误
   // 列表图保持行内起止
   assert.deepEqual(blankDragRange({ ...base, list: true, x0: 420, y0: 175, x: 200, y: 320, rawHead: 40 }), { anchor: 25, head: 40 });
 });
+
+test("clampPosOut：全篇连续无空行图片覆盖 [0, docLen] 时，单光标补行、范围拖选不补行", () => {
+  const FULL = [
+    { from: 0, to: 23 },
+    { from: 24, to: 47 },
+    { from: 48, to: 71 },
+    { from: 72, to: 95 },
+  ];
+  assert.deepEqual(clampPosOut(FULL, 95, 24, 0, true), { pos: 96, moved: true, append: true });
+  assert.deepEqual(clampPosOut(FULL, 95, 24, 24, true), { pos: 96, moved: true, append: true });
+  assert.deepEqual(clampPosOut(FULL, 95, 24, 0, true, 0), { pos: 47, moved: true, append: false });
+});

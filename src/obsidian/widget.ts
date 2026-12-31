@@ -13,7 +13,7 @@ import { altCaption, blockId, captionText, MAX_GRID, placeBid, rowOfImg, rowsOf 
 import { t } from "../i18n";
 import { formatSizeLabel, measureGroupSize, shouldPlaceOutside } from "../core/size-label";
 import { buildAllSnapStops, resolveMaxWidth, type SnapAlign, snapGuideSpan, snapGuideX, type SnapRef, type SnapStop, snapWidth } from "../core/resize-snap";
-import { blankDragRange } from "../core/selection-clamp";
+import { blankDragRange, clampPosOut } from "../core/selection-clamp";
 import { type BlockPos, docLine, expanded, type Selected } from "./live-preview";
 import { defaultAlign, imgFile, imgSrc, isCaptionAlt, type Media, mediaOf } from "./render";
 import { AnnotateModal, type AnnotPrefs } from "./annotate-modal";
@@ -54,6 +54,7 @@ export class WidgetHost {
   private heights = new WeakMap<object, number>();
   private groupResizing = new WeakSet<HTMLElement>();
   private activeSnap = new WeakMap<HTMLElement, SnapStop>();
+  private downInWidget = new WeakMap<EditorView, boolean>();
   private blocksOf: (view: EditorView) => BlockPos[];
 
   /** 测试用：最近打开的编辑、标注弹窗 */
@@ -227,28 +228,43 @@ export class WidgetHost {
     return view.state.field(editorInfoField, false)?.file?.path ?? "";
   }
 
+  /** 编辑器正文捕获到按下事件时先清标记，区分从块外起拖还是从块内起拖 */
+  markContentDown(view: EditorView): void {
+    this.downInWidget.set(view, false);
+  }
+
   /** 给新画出来的部件挂事件 */
   attach(view: EditorView, root: HTMLElement, widget: object): void {
     // 捕获阶段：先于下面（和工具条、文字框里）拦住冒泡的那些处理，开着的菜单先关掉
     // 用 pointerdown：图片上按下时 preventDefault 了 pointerdown，浏览器就不再发兼容的 mousedown
     root.addEventListener("pointerdown", closeMenus, true);
     // 用 pointer 事件：鼠标和触屏一套代码（手机上拖手柄改宽度、拖缝改列宽）
-    root.addEventListener("pointerdown", (e) => this.onDown(view, root, e));
+    root.addEventListener("pointerdown", (e) => {
+      if (!(e.target as HTMLElement).closest(".ggi-toolbar, .ggi-cap-input, .ggi-src")) this.downInWidget.set(view, true);
+      this.onDown(view, root, e);
+    });
     // 兼容的 mousedown 也拦住，不然编辑器会按指针再放一次光标、把选中清掉
     root.addEventListener("mousedown", (e) => {
       if ((e.target as HTMLElement).closest(".ggi-toolbar, .ggi-cap-input, .ggi-src")) return;
+      this.downInWidget.set(view, true);
       // 视频画面：不能 preventDefault，原生的播放条（播放、拖进度、音量）靠默认处理
       if (onVideo(e.target as HTMLElement)) return void e.stopPropagation();
       e.preventDefault();
       e.stopPropagation();
     });
     root.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
-    // Obsidian 的实时预览也处理图片上的点击（把光标放进源码）：拦住，选中由按下时处理
-    for (const type of ["mouseup", "click"] as const)
-      root.addEventListener(type, (e) => {
-        if ((e.target as HTMLElement).closest(".ggi-cap-input, .ggi-src")) return;
-        e.stopPropagation();
-      });
+    // Obsidian 的实时预览也处理图片上的点击（把光标放进源码）：拦住，选中由按下时处理。
+    // 但若拖选起点在块外（例如从上方文字拖下来），必须放行 mouseup 给 CM6 收尾，否则 MouseSelection 会卡住并持续自动滚屏全选
+    root.addEventListener("mouseup", (e) => {
+      if ((e.target as HTMLElement).closest(".ggi-cap-input, .ggi-src")) return;
+      if (!this.downInWidget.get(view)) return;
+      this.downInWidget.set(view, false);
+      e.stopPropagation();
+    });
+    root.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest(".ggi-cap-input, .ggi-src")) return;
+      e.stopPropagation();
+    });
     root.addEventListener("dblclick", (e) => {
       // 双击缝：去掉自定义列宽，恢复等高排满（pointer 事件的 detail 恒为 0，只能在这里认双击）
       if ((e.target as HTMLElement).closest(".ggi-gap")) {
@@ -365,8 +381,14 @@ export class WidgetHost {
     const startedBefore = !!fig && (x0 < fig.left || y0 < fig.top);
     // 列表图是行内部件，光标能停在它前后；普通图片块挪到前一行末尾、后一行开头
     const anchor = startedBefore ? (p.block.list || p.from === 0 ? p.from : p.from - 1) : p.block.list || p.to >= len ? p.to : p.to + 1;
+    const nonListBlocks = this.blocksOf(view).filter((b) => !b.block.list);
+    // 全篇都是连续无空行图片时，单光标落在块边界会触发文末补换行；延后到确定是单击（未拖动）时再补，避免拖选改写原文
+    const wouldAppend =
+      !p.block.list &&
+      (clampPosOut(nonListBlocks, len, anchor, view.state.selection.main.head, true).append ||
+        clampPosOut(nonListBlocks, len, anchor, anchor, true).append);
     view.focus();
-    view.dispatch({ selection: { anchor }, userEvent: "select.pointer", scrollIntoView: false });
+    if (!wouldAppend) view.dispatch({ selection: { anchor }, userEvent: "select.pointer", scrollIntoView: false });
     const doc = root.ownerDocument;
     // 挪过几像素才算拖选：按下后手抖一两像素（Windows 上按着不动也常来一次 pointermove）就从下一行开头选到图片前面，
     // 选区把图片包进去，像选中了图片、别的插件的文字格式条也冒出来（微信反馈 12-08）
@@ -387,14 +409,18 @@ export class WidgetHost {
         x: ev.clientX,
         y: ev.clientY,
         rawHead,
-        blocks: this.blocksOf(view).filter((b) => !b.block.list),
+        blocks: nonListBlocks,
       });
+      if (wouldAppend && range.anchor === range.head) return;
       view.dispatch({ selection: { anchor: range.anchor, head: range.head }, userEvent: "select.pointer", scrollIntoView: false });
     };
     const up = (): void => {
       doc.removeEventListener("pointermove", move, true);
       doc.removeEventListener("pointerup", up, true);
       doc.removeEventListener("pointercancel", up, true);
+      if (wouldAppend && !dragging && view.dom.isConnected) {
+        view.dispatch({ selection: { anchor }, userEvent: "select.pointer", scrollIntoView: false });
+      }
     };
     doc.addEventListener("pointermove", move, true);
     doc.addEventListener("pointerup", up, true);

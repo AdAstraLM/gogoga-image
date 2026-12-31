@@ -3,7 +3,7 @@ import { initWhatsNew } from "./shared/whatsnew";
 import { WHATS_NEW } from "./whatsnew-data";
 import type { EditorView } from "@codemirror/view";
 import { t } from "./i18n";
-import { livePreviewImages, makeBlocksField, refreshEffect } from "./obsidian/live-preview";
+import { livePreviewImages, makeBlocksField, realLines, refreshEffect, writeLines } from "./obsidian/live-preview";
 import { layoutSig, readingProcessor } from "./obsidian/reading";
 import { readingMenuHandler } from "./obsidian/reading-menu";
 import { clickViewHandler } from "./obsidian/click-view";
@@ -14,13 +14,15 @@ import { hookAttachCommand, localize, localizeNote, onPasteOrDrop, type PasteOpt
 import { type EditCallbacks, type EditItem, editItems } from "./obsidian/edit-items";
 import { savedNotice } from "./obsidian/edit-modal";
 import { type ConvertOpts, legacyQuality, legacyTarget, type LimitMode, type Target } from "./core/convert";
-import { BatchModal } from "./obsidian/batch";
+import { BatchModal, filesIn } from "./obsidian/batch";
 import { deleteIgnored, normalizeIgnored, pruneIgnored, renameIgnored } from "./core/cleanup-ignore";
 import { type Filter, LIBRARY_VIEW, type LibraryPrefs, LibraryView } from "./obsidian/library";
 import { InsertModal } from "./obsidian/insert-modal";
 import { hookExcalidraw } from "./obsidian/excalidraw";
 import { UniformModal } from "./obsidian/uniform-modal";
 import { expandInline, findBlocks, setVideos, videosOn } from "./core/blocks";
+import { mergeBlocksInRange, planMergeRange } from "./core/ops";
+import { findRemote } from "./core/remote";
 import { initTiles, pruneTiles, stopTiles, tileCount } from "./obsidian/tiles";
 import { initThumbs, pruneThumbs, stopThumbs, thumbCount } from "./obsidian/thumbs";
 import { initOrigins, pruneOrigins, renameOrigin, stopOrigins } from "./obsidian/origins";
@@ -278,10 +280,43 @@ export default class GogogaImage extends Plugin {
     });
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, ctx) => {
-        const range = selRange(editor);
         const file = ctx.file;
-        if (!range || !file || !hasImages(editor.getValue().split("\n"), range)) return;
-        menu.addItem((i) => i.setSection("action").setTitle(t.menuUniformSel).setIcon("ruler").onClick(() => new UniformModal(this.app, file, range).open()));
+        if (!(file instanceof TFile) || file.extension !== "md") return;
+        const range = selRange(editor);
+        const text = editor.getValue();
+        const lines = text.split("\n");
+        if (range) {
+          if (!hasImages(lines, range)) return;
+          menu.addItem((i) => i.setSection("action").setTitle(t.menuUniformSel).setIcon("ruler").onClick(() => new UniformModal(this.app, file, range).open()));
+          const plan = planMergeRange(lines, range);
+          if (plan) {
+            menu.addItem((i) =>
+              i
+                .setSection("action")
+                .setTitle(plan.isRow ? t.menuMergeSelRow : t.menuMergeSelGrid)
+                .setIcon(plan.isRow ? "columns-3" : "layout-grid")
+                .onClick(() => this.applyMergeRange(editor, range)),
+            );
+          }
+          return;
+        }
+        const blocks = findBlocks(expandInline(lines).lines);
+        const hasBlocks = blocks.length > 0;
+        const hasLocal =
+          blocks.some((b) => b.imgs.some((im) => !im.video && !(im.kind === "md" && /^(https?:|data:|file:)/i.test(im.target)))) ||
+          filesIn(this.app, { kind: "note", note: file }, true).length > 0;
+        const hasRemote = findRemote(text).length > 0;
+        if (hasBlocks) menu.addItem((i) => i.setSection("action").setTitle(t.menuUniform).setIcon("ruler").onClick(() => new UniformModal(this.app, file).open()));
+        if (hasLocal) {
+          menu.addItem((i) =>
+            i
+              .setSection("action")
+              .setTitle(t.menuBatchNote)
+              .setIcon("images")
+              .onClick(() => new BatchModal(this.app, this.convertOpts(), { kind: "note", note: file }, file, this.settings.template).open()),
+          );
+        }
+        if (hasRemote) menu.addItem((i) => i.setSection("action").setTitle(t.menuLocalize).setIcon("download").onClick(() => void localizeNote(po, file)));
       }),
     );
     this.addCommand({ id: "cleanup-unused", name: t.cmdCleanup, callback: () => void this.openLibrary("unused") });
@@ -395,6 +430,31 @@ export default class GogogaImage extends Plugin {
     stopBackups();
     stopOrigins();
     stopTiles();
+  }
+
+  /** 合并选区内的多个图片块（单次事务，⌘Z 可一步撤回） */
+  private applyMergeRange(editor: Editor, fallbackRange: { from: number; to: number }): void {
+    const range = selRange(editor) ?? fallbackRange;
+    const cm = (editor as unknown as { cm?: EditorView }).cm;
+    const before = cm ? realLines(cm.state.doc) : editor.getValue().split("\n");
+    const plan = planMergeRange(before, range);
+    const after = mergeBlocksInRange(before, range);
+    if (!plan || !after) return;
+    const afterLast = after.length - 1 - (before.length - 1 - plan.to);
+    if (cm) {
+      let anchor = after.join("\n").length;
+      if (afterLast + 1 < after.length) {
+        anchor = after.slice(0, afterLast + 1).reduce((s, l) => s + l.length + 1, 0);
+      } else if (plan.from > 0) {
+        anchor = after.slice(0, plan.from).reduce((s, l) => s + l.length + 1, 0) - 1;
+      }
+      writeLines(cm, before, after, { anchor });
+      return;
+    }
+    const endCh = editor.getLine(plan.to).length;
+    editor.transaction({
+      changes: [{ from: { line: plan.from, ch: 0 }, to: { line: plan.to, ch: endCh }, text: after.slice(plan.from, afterLast + 1).join("\n") }],
+    });
   }
 
   /** 保存图片时的转换设置（粘贴、拖入用；批量处理有自己的一份，默认值从这里来） */

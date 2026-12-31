@@ -444,6 +444,7 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
     class {
       // 图片读完尺寸：环绕的图浮在外面、块高是 0，编辑器量不到几何变化，自己重量
       private readonly onLoad = (): void => this.schedule();
+      private readonly onContentDown = (): void => host.markContentDown(this.view);
       private readonly scrollKey = {};
       // 滚动时只在选中图片时更新工具条位置，不重测全篇 spacer 与列表缩进
       private readonly onScroll = (): void => {
@@ -457,12 +458,16 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
         });
       };
       constructor(readonly view: EditorView) {
+        view.contentDOM.addEventListener("pointerdown", this.onContentDown, true);
+        view.contentDOM.addEventListener("mousedown", this.onContentDown, true);
         view.contentDOM.addEventListener("ggi-loaded", this.onLoad);
         // 滚动时工具条要不要翻到图片下面
         view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
         this.schedule();
       }
       destroy(): void {
+        this.view.contentDOM.removeEventListener("pointerdown", this.onContentDown, true);
+        this.view.contentDOM.removeEventListener("mousedown", this.onContentDown, true);
         this.view.contentDOM.removeEventListener("ggi-loaded", this.onLoad);
         this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
       }

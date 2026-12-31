@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { joinRow, moveInRow, moveTo, removeImg, replaceWithEmbed, rowLayout, splitOut } from "../../src/core/ops";
+import { joinRow, mergeBlocksInRange, moveInRow, moveTo, planMergeRange, removeImg, replaceWithEmbed, rowLayout, splitOut } from "../../src/core/ops";
 import { findBlocks, parseImgLine, renderImg } from "../../src/core/blocks";
 
 const L = (s: string) => s.split("\n");
@@ -174,4 +174,105 @@ test("标题里的图（脑图模式粘进标题节点）：当成行首记号�
   assert.equal(bs[0].imgs[0].prefix, "### ");
   assert.equal(bs[1].imgs[0].width, 200);
   assert.equal(renderImg({ ...bs[1].imgs[0], width: 300 }), "### ![[图2.png|300]]");
+});
+
+test("多选合并 planMergeRange / mergeBlocksInRange：2～4 张一行、5～40 张按 chunkRows 分行、保留前后文字", () => {
+  const two = L("开头\n![[a.png|200]]\n![[b.png|200]]\n![[c.png|200]]\n结尾");
+  assert.deepEqual(planMergeRange(two, { from: 0, to: 2 }), { count: 2, isRow: true, from: 1, to: 2 });
+  assert.equal(J(mergeBlocksInRange(two, { from: 0, to: 2 })), '开头\n![[a.png|200]]\n![[b.png|200]]\n<!-- gogoga-image: {"row":2} -->\n![[c.png|200]]\n结尾');
+
+  const threeGap = L("开头\n\n![[a.png]]\n\n![[b.png]]\n\n![[c.png]]\n\n结尾");
+  assert.deepEqual(planMergeRange(threeGap, { from: 2, to: 6 }), { count: 3, isRow: true, from: 2, to: 6 });
+  assert.equal(J(mergeBlocksInRange(threeGap, { from: 2, to: 6 })), '开头\n\n![[a.png]]\n![[b.png]]\n![[c.png]]\n<!-- gogoga-image: {"row":3} -->\n\n结尾');
+
+  const four = L("![[a.png]]\n![[b.png]]\n![[c.png]]\n![[d.png]]");
+  assert.deepEqual(planMergeRange(four, { from: 0, to: 3 }), { count: 4, isRow: true, from: 0, to: 3 });
+  assert.equal(J(mergeBlocksInRange(four, { from: 0, to: 3 })), '![[a.png]]\n![[b.png]]\n![[c.png]]\n![[d.png]]\n<!-- gogoga-image: {"row":4} -->');
+
+  for (const [n, rows] of [[5, [3, 2]], [6, [3, 3]], [7, [4, 3]]] as const) {
+    const imgs = Array.from({ length: n }, (_v, i) => `![[p${i}.png]]`);
+    const lines = ["前", ...imgs, "后"];
+    const plan = planMergeRange(lines, { from: 1, to: n });
+    assert.deepEqual(plan, { count: n, isRow: false, from: 1, to: n });
+    const merged = mergeBlocksInRange(lines, { from: 1, to: n })!;
+    assert.deepEqual(merged, ["前", ...imgs, `<!-- gogoga-image: {"row":${n},"rows":${JSON.stringify(rows)}} -->`, "后"]);
+  }
+});
+
+test("多选合并：保留题注/整行题注/块 id、继承首块对齐与反色、清掉 cols 和 w", () => {
+  const src = L(`开头
+
+![[a.png]] ^g1
+<!-- gogoga-image: {"a":"center","inv":1,"cap":"甲"} -->
+
+![[b.png]]
+![[c.png]]
+<!-- gogoga-image: {"row":2,"cols":[1,2],"w":400,"cap":"整行","caps":["乙","丙"]} -->
+
+![[d.png]]
+<!-- gogoga-image: {"cap":"丁"} -->
+
+结尾`);
+  const merged = mergeBlocksInRange(src, { from: 0, to: src.length - 1 })!;
+  assert.equal(
+    J(merged),
+    `开头
+
+![[a.png]]
+![[b.png]]
+![[c.png]]
+![[d.png]] ^g1
+<!-- gogoga-image: {"a":"center","row":4,"caps":["甲","乙","丙","丁"],"cap":"整行","inv":1} -->
+
+结尾`,
+  );
+
+  const twoRows = L(`![[a.png]]
+![[b.png]]
+<!-- gogoga-image: {"row":2,"cap":"上"} -->
+
+![[c.png]] ^mid
+![[d.png]]
+<!-- gogoga-image: {"row":2,"cap":"下"} -->`);
+  assert.equal(
+    J(mergeBlocksInRange(twoRows, { from: 0, to: twoRows.length - 1 })),
+    `![[a.png]]
+![[b.png]]
+![[c.png]]
+![[d.png]] ^mid
+<!-- gogoga-image: {"row":4,"cap":"上 · 下"} -->`,
+  );
+});
+
+test("多选合并：行内多图与 Linter 空行", () => {
+  const inline = L("![[x.png]]![[y.png]]\n\n![[a.png]]![[b.png]]\n![[c.png]]\n结尾");
+  assert.deepEqual(planMergeRange(inline, { from: 2, to: 3 }), { count: 3, isRow: true, from: 2, to: 3 });
+  assert.equal(
+    J(mergeBlocksInRange(inline, { from: 2, to: 3 })),
+    '![[x.png]]![[y.png]]\n\n![[a.png]]\n![[b.png]]\n![[c.png]]\n<!-- gogoga-image: {"row":3} -->\n结尾',
+  );
+
+  const linter = L('![[a.png]]\n\n<!-- gogoga-image: {"cap":"甲"} -->\n\n![[b.png]]');
+  assert.equal(
+    J(mergeBlocksInRange(linter, { from: 0, to: 4 })),
+    '![[a.png]]\n![[b.png]]\n<!-- gogoga-image: {"row":2,"caps":["甲",""]} -->',
+  );
+});
+
+test("多选合并拒绝条件：单块、夹文字、列表图、标题图、环绕图、超过 40 张、非法范围", () => {
+  assert.equal(planMergeRange(L("![[a.png]]"), { from: 0, to: 0 }), null);
+  assert.equal(planMergeRange(L('![[a.png]]\n![[b.png]]\n<!-- gogoga-image: {"row":2} -->'), { from: 0, to: 2 }), null);
+  assert.equal(planMergeRange(L("![[a.png]]![[b.png]]"), { from: 0, to: 0 }), null);
+  assert.equal(planMergeRange(L("![[a.png]]\n中间文字\n![[b.png]]"), { from: 0, to: 2 }), null);
+  assert.equal(planMergeRange(L("- ![[a.png]]\n![[b.png]]"), { from: 0, to: 1 }), null);
+  assert.equal(planMergeRange(L("### ![[a.png]]\n![[b.png]]"), { from: 0, to: 1 }), null);
+  assert.equal(planMergeRange(L('![[a.png]]\n<!-- gogoga-image: {"wrap":"left"} -->\n![[b.png]]'), { from: 0, to: 2 }), null);
+  assert.equal(planMergeRange(L("![[a.png]]\n![[b.png]]"), { from: 1, to: 0 }), null);
+
+  const forty = Array.from({ length: 40 }, (_v, i) => `![[p${i}.png]]`);
+  assert.deepEqual(planMergeRange(forty, { from: 0, to: 39 }), { count: 40, isRow: false, from: 0, to: 39 });
+  assert.ok(mergeBlocksInRange(forty, { from: 0, to: 39 }) !== null);
+  const fortyOne = Array.from({ length: 41 }, (_v, i) => `![[p${i}.png]]`);
+  assert.equal(planMergeRange(fortyOne, { from: 0, to: 40 }), null);
+  assert.equal(mergeBlocksInRange(fortyOne, { from: 0, to: 40 }), null);
 });

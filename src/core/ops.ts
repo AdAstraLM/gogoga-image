@@ -3,7 +3,7 @@
  * 行号都按改之前的笔记算；块用 findBlocks 重新找，调用方传的是同一份行。
  */
 
-import { type Block, blockId, chunkRows, findBlocks, lastLine, MAX_GRID, type Meta, placeBid, ROW_MAX, rowOfImg, rowsOf, stripBid, validRows, writeMeta } from "./blocks";
+import { type Block, blockId, chunkRows, expandInline, findBlocks, lastLine, MAX_GRID, type Meta, placeBid, ROW_MAX, rowOfImg, rowsOf, stripBid, validRows, writeMeta } from "./blocks";
 
 export const MAX_ROW = ROW_MAX;
 
@@ -255,6 +255,67 @@ export function mergeNext(lines: string[], start: number): string[] | null {
   const meta: Meta = { ...a.meta, rows, caps: [...capsOf(a), ...capsOf(b)], cols: undefined, cap: cap || undefined };
   const next = emit([...a.imgs, ...b.imgs].map((i) => i.raw), meta);
   return [...lines.slice(0, a.start), ...next, ...lines.slice(lastLine(b) + 1)];
+}
+
+export interface MergeRangePlan {
+  count: number;
+  isRow: boolean;
+  /** 原文起止行号（含两头） */
+  from: number;
+  to: number;
+}
+
+interface MergeRangePicked extends MergeRangePlan {
+  hit: Block[];
+}
+
+function pickMergeRange(real: string[], range: { from: number; to: number }): MergeRangePicked | null {
+  if (range.from > range.to) return null;
+  const ex = expandInline(real);
+  const blocks = findBlocks(ex.lines);
+  const hit = blocks.filter((b) => ex.map[b.start] <= range.to && ex.map[lastLine(b)] >= range.from);
+  if (hit.length < 2 || hit.some((b) => b.list || b.meta.wrap)) return null;
+  const count = hit.reduce((s, b) => s + b.imgs.length, 0);
+  if (count < 2 || count > MAX_GRID) return null;
+  for (let k = 0; k < hit.length - 1; k++) {
+    for (let i = lastLine(hit[k]) + 1; i < hit[k + 1].start; i++) {
+      if (ex.lines[i].trim() !== "") return null;
+    }
+  }
+  return {
+    hit,
+    count,
+    isRow: count <= MAX_ROW,
+    from: ex.map[hit[0].start],
+    to: ex.map[lastLine(hit[hit.length - 1])],
+  };
+}
+
+/** 选区内的图片块能不能合并成并排或拼图（至少 2 块、2～40 张、无列表/环绕、块之间无非空文字） */
+export function planMergeRange(real: string[], range: { from: number; to: number }): MergeRangePlan | null {
+  const picked = pickMergeRange(real, range);
+  if (!picked) return null;
+  return { count: picked.count, isRow: picked.isRow, from: picked.from, to: picked.to };
+}
+
+/** 把选区内的多个图片块合并成一块（2～4 张一行并排，5～40 张按 chunkRows 分行拼图）；保留各图题注、整行题注与块 id */
+export function mergeBlocksInRange(real: string[], range: { from: number; to: number }): string[] | null {
+  const picked = pickMergeRange(real, range);
+  if (!picked) return null;
+  const { hit, count, from, to } = picked;
+  const whole = (x: Block) => (x.imgs.length > 1 ? x.meta.cap?.trim() ?? "" : "");
+  const cap = hit.map(whole).filter(Boolean).join(" · ") || undefined;
+  const rows = count > MAX_ROW ? chunkRows(count) : undefined;
+  const meta: Meta = {
+    ...hit[0].meta,
+    rows,
+    caps: hit.flatMap((b) => capsOf(b)),
+    cols: undefined,
+    w: undefined,
+    cap,
+  };
+  const next = emit(hit.flatMap((b) => b.imgs.map((i) => i.raw)), meta);
+  return [...real.slice(0, from), ...next, ...real.slice(to + 1)];
 }
 
 /** 把块挪到第 line 行前面（拖到两段之间）；src 是并排里的一张时只挪那一张 */
