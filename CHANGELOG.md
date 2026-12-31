@@ -4,6 +4,9 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- Right-clicking inside the caption input now opens the text field menu (cut, copy, paste) instead of the note's editor menu, so pasting goes into the caption rather than the note
+
 ## [0.39.0] - 2026-12-31
 
 ### Added

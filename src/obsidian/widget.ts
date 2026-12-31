@@ -1658,6 +1658,8 @@ export class WidgetHost {
     });
     input.addEventListener("blur", () => finish(true));
     input.addEventListener("mousedown", (e) => e.stopPropagation());
+    // 右键不往编辑器冒：冒上去弹的是笔记正文的菜单，粘贴会贴进正文。拦住后由 Obsidian 弹输入框的系统菜单（剪切、复制、粘贴）
+    input.addEventListener("contextmenu", (e) => e.stopPropagation());
     input.focus();
     input.select();
   }
