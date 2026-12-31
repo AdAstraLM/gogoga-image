@@ -4,6 +4,17 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Automatically snap while resizing to the left/right edges, centerlines, and `0.5×`, `1×`, and `2×` widths of other visible images in the note, extending the guide line toward the reference image and showing the match (`Align edge`, `Align center`, `Same width`, `0.5×`, `2×`) in the size badge
+
+### Improved
+- Widen the content-width percentage snap threshold (`±12px` per side, up to `±24px` total width when centered) and make snap guide lines thicker, more visible, and longer, while keeping `Alt`/`Option` to temporarily bypass snapping
+- Add "Make image sizes and alignment uniform in this note" to the single-image right-click menu
+
+### Fixed
+- Fix right-clicking an image or blank space on an image line collapsing a multi-image selection back to a single image, allowing the native editor menu to open so "Make selected images uniform in size and alignment" works properly
+- Fix cascading selection jumps or accidental select-all when dragging vertically across consecutive images with no blank lines between them, as well as missing the starting image when dragging down-left from the blank area to its right
+
 ## [0.37.0] - 2026-12-30
 
 ### Added
