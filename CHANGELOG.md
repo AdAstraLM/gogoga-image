@@ -4,6 +4,16 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- When selecting multiple consecutive images (no non-blank text between them, excluding list/wrapped images), add "Put selected images side by side" (2–4 images) and "Join selected images into a grid" (5–40 images) to the editor right-click menu, preserving captions and block IDs with single-step undo
+
+### Improved
+- When nothing is selected, add note-level actions to the editor right-click menu based on note content: "Make image sizes and alignment uniform in this note", "Batch process images in this note (rename, convert)", and "Download web images" (plain text notes stay clean)
+
+### Fixed
+- Fix dragging down from text and releasing on an image intercepting mouseup and leaving selection auto-scrolling down through subsequent images near the bottom edge
+- Fix dragging from blank areas on consecutive images in a note with no leading or trailing text appending an extra trailing newline
+
 ## [0.38.0] - 2026-12-31
 
 ### Added
