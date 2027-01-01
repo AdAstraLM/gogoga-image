@@ -6,6 +6,7 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ### Fixed
 - Right-clicking inside the caption input now opens the text field menu (cut, copy, paste) instead of the note's editor menu, so pasting goes into the caption rather than the note
+- Dragging down from just above a stack of images no longer shades every image below: only the images actually selected are highlighted, with a single layer
 
 ## [0.39.0] - 2026-12-31
 

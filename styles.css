@@ -73,6 +73,9 @@
 .ggi-lp .ggi-tb-btn.is-disabled { opacity: 0.35; cursor: default; }
 .ggi-lp .ggi-cell.is-selected::after { content: ""; position: absolute; inset: -3px; border: 2px solid var(--interactive-accent); border-radius: 6px; pointer-events: none; }
 .ggi-lp.is-in-range .ggi-cell::after { content: ""; position: absolute; inset: 0; background: var(--text-selection); border-radius: 4px; pointer-events: none; }
+/* 框选时浏览器自己也会给选区经过的图片上色：连续图片之间没有文字行，原生选区会一直盖到后面的正文，没选中的图也变暗、选中的叠两层。
+   选中只认上面的 is-in-range，原生那层去掉；输入框里选字照常显示 */
+.ggi-lp:not(.is-in-range) :not(input, textarea)::selection, .ggi-lp .ggi-cell :not(input, textarea)::selection { background-color: transparent; }
 .cm-editor.ggi-has-selected .cm-content { caret-color: transparent; }
 .cm-editor.ggi-has-selected .cm-cursorLayer { visibility: hidden; }
 .ggi-lp.is-dragging .ggi-cell.is-selected { opacity: 0.35; }
