@@ -1,6 +1,12 @@
 // 构建时由 scripts/gen-whatsnew.mjs 从 CHANGELOG 生成，别直接改
 export const WHATS_NEW: { version: string; date: string; zh: string; en: string }[] = [
  {
+  "version": "0.39.1",
+  "date": "2027-01-02",
+  "zh": "### 修复\n- 修复在题注输入框里右键弹出笔记正文菜单的问题：现在弹出输入框自己的菜单（剪切、复制、粘贴），粘贴会进题注，不会贴到正文里\n- 修复从图片正上方往下拖选时，下面没选中的图片也盖上一层阴影、选中的图片叠两层的问题：现在只有真正选中的图片变色，而且只有一层",
+  "en": "### Fixed\n- Right-clicking inside the caption input now opens the text field menu (cut, copy, paste) instead of the note's editor menu, so pasting goes into the caption rather than the note\n- Dragging down from just above a stack of images no longer shades every image below: only the images actually selected are highlighted, with a single layer"
+ },
+ {
   "version": "0.39.0",
   "date": "2026-12-31",
   "zh": "### 新增\n- 多选连续图片（中间无非空文字、非列表图/环绕图）后，编辑器右键菜单支持「并排选中图片」（2～4 张）和「选中图片合成拼图」（5～40 张），保留题注与块 id，支持一步撤销\n\n### 改进\n- 未选中图片时，在编辑器右键菜单按笔记内容补充「统一本篇图片尺寸和对齐」「批量处理本篇图片（改名、转格式）」「转存网络图片到本地」入口（纯文字笔记不额外显示）\n\n### 修复\n- 修复从上方文字向下拖选并在图片上松手时松手事件被拦截、导致拖到视口底沿后持续自动滚屏连选下方图片的问题\n- 修复全篇无首尾文字的连续图片从空白处起拖时在文末误补换行的问题",
@@ -53,11 +59,5 @@ export const WHATS_NEW: { version: string; date: string; zh: string; en: string 
   "date": "2026-12-19",
   "zh": "### 改进\n- 调大了图片标注的文字字号上限。仍有三档可选，小图的最大档从 28 像素增到 40 像素，约增大 43%。",
   "en": "### Improved\n- Text annotations now have a larger maximum font size. On small images, the largest of the three sizes is about 43% larger, going from 28 px to 40 px."
- },
- {
-  "version": "0.33.0",
-  "date": "2026-12-18",
-  "zh": "### 新增\n- 题注模板（#17）：设置里填上「题注模板」，粘贴、拖入图片时自动写上题注，比如 `{日期:YYYY-MM-DD HH:mm} {输入}`。变量和文件名模板一样，冒号、斜杠原样保留；`{序号}` 和文件名里的一致，文件名没有 `{序号}` 时是这次粘贴的第几张；两个模板都有 `{输入}` 时只弹一次框。几张并排时每张各写各的；跟在列表符号「- 」后面的图片、表格里的图片不写题注；「把替代文字当题注」开着时，单张图的题注写进替代文字。默认留空，不写题注。\n\n### 改进\n- 图片库记住上次的筛选条件（#19）：图片 / 其他附件、文件夹、排序、分组，关掉再开、重启 Obsidian 都照旧。「清理未引用的图片」照样筛未引用，类型和文件夹沿用记住的。搜索文字、「本篇笔记」范围、全部 / 未引用 / 已引用不记；记住的文件夹没了就回到全部文件夹。\n- 调整原图尺寸时，如果缩到比笔记里写的显示宽度还小，会去掉链接里的宽度，按新尺寸显示，不再被放大发糊（#18）。\n\n### 修复\n- 转格式时图片偶尔读不出来、或者转换出错：以前粘贴、拖入的图会直接存不下来，「插入附件」的图会悄悄留成原来的格式。现在都会存下原图，并提示「没转成格式（读取或转换时出错），留了原图」；关掉「压缩后提示省了多少」也照样提示。\n- 在引用、callout 里粘贴、拖入图片，或者用「从图片库插入图片」时，图片不再掉到引用外面：新加的每一行都带上和当前行一样的「> 」，两层引用、引用里的列表也一样。光标在只有「> 」的空行上时，图片直接放在这一行；在 callout 标题上时，标题留着不动，图片放到下一行。\n- 引用里、列表里的代码块中粘贴图片，代码块不再从那里断开。",
-  "en": "### Added\n- Caption template (#17): fill in **Caption template** in settings and pasted or dropped images get a caption automatically, e.g. `{date:YYYY-MM-DD HH:mm} {prompt}`. It takes the same variables as the file name template, and colons and slashes stay as they are. `{seq}` is the number in the file name, or the image's position in this paste if the file name has no `{seq}`. With `{prompt}` in both templates you're asked once. Images side by side each get their own caption; images right after a list marker (`- `) and images in tables get none. With **Use alt text as caption** on, a single image's caption goes into its alt text. Empty by default: no caption.\n\n### Improved\n- The image library remembers your last choices (#19): images / other attachments, folder, sort and grouping are restored when you open it again, also after restarting Obsidian. \"Clean up unused images\" still shows unused files, now within the remembered type and folder. The search text, the \"This note\" scope and All / Unused / Used aren't remembered; if the remembered folder no longer exists, it goes back to all folders.\n- Resizing an original below the width set in its link now removes that width, so the image shows at its new size instead of being blown up and blurry (#18).\n\n### Fixed\n- When an image occasionally can't be read or encoded during format conversion, pasted and dropped images were not saved at all, and images from \"Insert attachment\" silently stayed in their original format. Now the original is always saved, with a notice that it couldn't be converted and the original was kept. The notice shows even when \"Show how much was saved\" is turned off.\n- Images you paste, drop or insert from the image library inside a quote or callout no longer fall out of it: every new line gets the same `> ` prefix as the current line, including in nested quotes and in lists inside quotes. On an empty `> ` line the image goes on that line; on a callout's title line the title stays whole and the image goes on the next line.\n- Pasting an image into a code block inside a quote or a list no longer splits the code block."
  }
 ];
