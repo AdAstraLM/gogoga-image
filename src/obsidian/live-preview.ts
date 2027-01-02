@@ -12,7 +12,7 @@
 import { EditorSelection, EditorState, type Extension, Prec, RangeSetBuilder, StateEffect, StateField, type Text, Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
-import { editorInfoField, editorLivePreviewField } from "obsidian";
+import { editorInfoField, editorLivePreviewField, Platform } from "obsidian";
 import { belowWrap, type Block, collapseEdit } from "../core/blocks";
 import { blockPositions, docLine, expanded, realLines, wrapLayout } from "../core/doc-layout";
 import { removeImg } from "../core/ops";
@@ -323,10 +323,18 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
     return true;
   };
 
+  /** 安卓屏幕键盘按了删除、还没处理完（见 softDelete） */
+  let soft: { view: EditorView; doc: Text; run: () => boolean } | null = null;
+  /** 删除键走到按键表了：不用再补 */
+  const viaKey = (run: (v: EditorView) => boolean) => (v: EditorView): boolean => {
+    soft = null;
+    return run(v);
+  };
+
   const keys = Prec.highest(
     keymap.of([
-      { key: "Backspace", run: (v) => deleteSelected(v) || backspaceAfter(v, blocksField, select) },
-      { key: "Delete", run: (v) => deleteSelected(v) || deleteBefore(v, blocksField, select) },
+      { key: "Backspace", run: viaKey((v) => deleteSelected(v) || backspaceAfter(v, blocksField, select)) },
+      { key: "Delete", run: viaKey((v) => deleteSelected(v) || deleteBefore(v, blocksField, select)) },
       { key: "Enter", run: (v) => lineAfter(v) },
       {
         key: "Escape",
@@ -342,6 +350,35 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
       { key: "ArrowDown", run: (v) => leaveSelected(v, "down") },
     ]),
   );
+
+  /**
+   * 安卓屏幕键盘的删除（B 站 Natural_Base）：不发带键名的 keydown，只发 beforeinput，而且拦不住。CodeMirror 等浏览器动完再看：
+   * 改了文字就当成按了删除键，走上面的按键表；只挪了光标就当成移动光标。图片删不动，浏览器会把光标挪到它另一边，
+   * 结果光标跳到图片上一行。所以该选中、该删图片的时候记下来，这期间挪光标不算，等它动完再补上该做的事
+   */
+  const softDelete = Prec.highest(
+    EditorView.domEventHandlers({
+      beforeinput: (e, view) => {
+        if (!Platform.isAndroidApp || view.state.readOnly) return false;
+        const back = e.inputType === "deleteContentBackward";
+        if (!back && e.inputType !== "deleteContentForward") return false;
+        const near = back ? blockAbove(view, blocksField) : blockBelow(view, blocksField);
+        if (!view.state.field(selField) && !near) return false;
+        const mine = { view, doc: view.state.doc, run: () => deleteSelected(view) || (back ? backspaceAfter(view, blocksField, select) : deleteBefore(view, blocksField, select)) };
+        soft = mine;
+        // CodeMirror 在下一帧处理，排在它后面
+        view.dom.win.requestAnimationFrame(() =>
+          view.dom.win.setTimeout(() => {
+            if (soft !== mine) return;
+            soft = null;
+            if (view.dom.isConnected && view.state.doc === mine.doc) mine.run();
+          }, 0),
+        );
+        return false;
+      },
+    }),
+  );
+  const softStay = EditorState.transactionFilter.of((tr) => (soft && tr.startState === soft.view.state && !tr.docChanged && tr.selection && tr.isUserEvent("select") ? [] : tr));
 
   /** 并排里左右换一张；到头了就离开块 */
   const stepInRow = (view: EditorView, d: 1 | -1): boolean => {
@@ -587,18 +624,33 @@ export function livePreviewImages(host: WidgetHost, blocksField: BlocksField): E
 
   host.bind({ select, selField, write: writeLines });
 
-  return [blocksField, padsField, lisField, decoField, selField, keepCursorOut, keys, input, clip, below, viewPlugin, EditorView.editorAttributes.compute([selField], (s): Record<string, string> => (s.field(selField) ? { class: "ggi-has-selected" } : {}))];
+  return [blocksField, padsField, lisField, decoField, selField, keepCursorOut, keys, softDelete, softStay, input, clip, below, viewPlugin, EditorView.editorAttributes.compute([selField], (s): Record<string, string> => (s.field(selField) ? { class: "ggi-has-selected" } : {}))];
 }
 
 
+/** 光标在块后面一行的开头：返回这个块 */
+function blockAbove(view: EditorView, field: BlocksField): BlockPos | undefined {
+  const s = view.state.selection.main;
+  if (!s.empty || view.state.selection.ranges.length > 1) return undefined;
+  const line = view.state.doc.lineAt(s.head);
+  if (s.head !== line.from || line.number === 1) return undefined;
+  return blockAt(view.state.field(field), line.from - 1);
+}
+
+/** 光标在块前面一行的末尾：返回这个块 */
+function blockBelow(view: EditorView, field: BlocksField): BlockPos | undefined {
+  const s = view.state.selection.main;
+  if (!s.empty || view.state.selection.ranges.length > 1) return undefined;
+  const line = view.state.doc.lineAt(s.head);
+  if (s.head !== line.to || line.number === view.state.doc.lines) return undefined;
+  return blockAt(view.state.field(field), line.to + 1);
+}
+
 /** 块后面一行的开头按 Backspace：先选中块（这一行是空的就顺手删掉） */
 function backspaceAfter(view: EditorView, field: BlocksField, select: (v: EditorView, p: BlockPos, idx: number) => void): boolean {
-  const s = view.state.selection.main;
-  if (!s.empty || view.state.selection.ranges.length > 1) return false;
-  const line = view.state.doc.lineAt(s.head);
-  if (s.head !== line.from || line.number === 1) return false;
-  const p = blockAt(view.state.field(field), line.from - 1);
+  const p = blockAbove(view, field);
   if (!p) return false;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
   if (line.text === "") view.dispatch({ changes: { from: line.from - 1, to: line.to }, userEvent: "delete.image" });
   const again = view.state.field(field).find((b) => b.from === p.from);
   if (again) select(view, again, again.block.imgs.length - 1);
@@ -607,12 +659,9 @@ function backspaceAfter(view: EditorView, field: BlocksField, select: (v: Editor
 
 /** 块前面一行的末尾按 Delete：先选中块（这一行是空的就顺手删掉） */
 function deleteBefore(view: EditorView, field: BlocksField, select: (v: EditorView, p: BlockPos, idx: number) => void): boolean {
-  const s = view.state.selection.main;
-  if (!s.empty || view.state.selection.ranges.length > 1) return false;
-  const line = view.state.doc.lineAt(s.head);
-  if (s.head !== line.to || line.number === view.state.doc.lines) return false;
-  const p = blockAt(view.state.field(field), line.to + 1);
+  const p = blockBelow(view, field);
   if (!p) return false;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
   let from = p.from;
   if (line.text === "") {
     view.dispatch({ changes: { from: line.from, to: line.to + 1 }, userEvent: "delete.image" });
