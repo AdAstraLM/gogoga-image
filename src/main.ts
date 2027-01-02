@@ -10,7 +10,7 @@ import { clickViewHandler } from "./obsidian/click-view";
 import { bumpImageEpoch, markImageChanged, setCaptionAlt } from "./obsidian/render";
 import { DEFAULT_TEMPLATE } from "./core/naming";
 import { followRenames } from "./obsidian/follow";
-import { hookAttachCommand, localize, localizeNote, onPasteOrDrop, type PasteOpts, savePastedFile, savePastedFor } from "./obsidian/paste";
+import { attachWidth, hookAttachCommand, localize, localizeNote, onPasteOrDrop, type PasteOpts, savePastedFile, savePastedFor } from "./obsidian/paste";
 import { type EditCallbacks, type EditItem, editItems } from "./obsidian/edit-items";
 import { savedNotice } from "./obsidian/edit-modal";
 import { type ConvertOpts, legacyQuality, legacyTarget, type LimitMode, type Target } from "./core/convert";
@@ -241,6 +241,7 @@ export default class GogogaImage extends Plugin {
     this.registerEvent(this.app.workspace.on("editor-drop", (evt, editor, info) => onPasteOrDrop(po, evt, evt.dataTransfer, editor, info)));
     // 「插入附件」（命令、手机工具栏附件按钮）插的图也按粘贴的规则改名、转格式
     this.app.workspace.onLayoutReady(() => this.register(hookAttachCommand(po)));
+    this.registerEditorExtension(attachWidth());
     // Excalidraw「标注图片」「裁剪图片」：选中的图当成光标所在的图，换成画板后连块一起改（#7）
     this.app.workspace.onLayoutReady(() => this.register(hookExcalidraw({ app: this.app, enabled: () => this.settings.live, selected: (v) => host.selectedOf(v), blocks: (v) => v.state.field(blocksField, false) ?? [] })));
 

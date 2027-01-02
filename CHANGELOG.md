@@ -4,6 +4,11 @@ All notable changes to gogoga Image are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- On Android, the on-screen keyboard's delete key could not delete an image and moved the cursor to the line above it. It now works as on desktop: at the start of the line below an image, press once to select the image and again to delete it; with an image tapped, one press deletes it
+- "Display width of pasted images" now also applies to images added with "Insert attachment", both the desktop command and the attachment button in the mobile toolbar (still not written inside tables)
+- On mobile with Obsidian 1.16 and later, images added with the toolbar's attachment button (photos, camera, files) were not renamed, converted or saved to the configured location
+
 ## [0.39.1] - 2027-01-02
 
 ### Fixed

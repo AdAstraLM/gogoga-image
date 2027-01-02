@@ -4,11 +4,13 @@
  * 别的插件已经接手（defaultPrevented）就不动；混着别的文件时交给 Obsidian。
  */
 
-import { type App, type Editor, type MarkdownFileInfo, MarkdownView, Notice, requestUrl, TFile } from "obsidian";
+import { type App, type Editor, editorInfoField, type MarkdownFileInfo, MarkdownView, Notice, Platform, requestUrl, TFile } from "obsidian";
+import { EditorState, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { extOfMime, findSame, type GotSeq, hasInput, type NameVars, noteTitle, pickName, renderCaption, renderFolder, renderName, resolveAttachmentFolder } from "../core/naming";
 import { askInput } from "./input-modal";
 import { type Insertion, planPaste, type Pos, quoteText } from "../core/container";
+import { widthInsert } from "../core/insert";
 import type { ConvertOpts } from "../core/convert";
 import { decodeDataUrl, findRemote, localAlias, nameFromUrl, type RemoteImg, sniffExt } from "../core/remote";
 import { t } from "../i18n";
@@ -484,11 +486,47 @@ type SaveAttachment = (name: string, ext: string, data: ArrayBuffer, ...rest: un
 type EditorCallback = (...args: unknown[]) => unknown;
 const ATTACH_WINDOW = 10 * 60 * 1000;
 
+/** 插入附件刚存好、等着 Obsidian 插链接的图：存完马上就插，过了 until 不再等 */
+let expected: { note: string; link: string; width: number; until: number }[] = [];
+
+/** 记下接下来插进笔记的这个链接要写多宽。表格里不写（宽度的 | 会被当成分隔列，和粘贴一样） */
+async function expectLink(o: PasteOpts, file: TFile, note: TFile): Promise<void> {
+  const width = await showWidth(o.app, file, o.width?.() ?? 0);
+  if (width <= 0) return;
+  const editor = o.app.workspace.activeEditor?.editor;
+  if (!editor || inTable(editor)) return;
+  const now = Date.now();
+  expected = expected.filter((x) => x.until > now);
+  // 去掉结尾的 ]] 或 )：Obsidian 可能在后面接 #invert 这样的子路径
+  const link = ("!" + o.app.fileManager.generateMarkdownLink(file, note.path)).replace(/(\]\]|\))$/, "");
+  expected.push({ note: note.path, link, width, until: now + 1000 });
+}
+
+/** Obsidian 插入附件的链接时补上显示宽度（「粘贴后的显示宽度」）。和插入是同一个事务，撤销算一步 */
+export function attachWidth(): Extension {
+  return EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged || expected.length === 0) return tr;
+    const note = tr.startState.field(editorInfoField, false)?.file?.path;
+    const now = Date.now();
+    const changes: { from: number; insert: string }[] = [];
+    tr.changes.iterChanges((_fromA, _toA, fromB, _toB, inserted) => {
+      const text = inserted.toString();
+      const hit = expected.find((x) => x.note === note && x.until > now && text.startsWith(x.link));
+      const w = hit && widthInsert(text, hit.width);
+      if (w) changes.push({ from: fromB + w.at, insert: w.insert });
+    });
+    return changes.length ? [tr, { changes, sequential: true }] : tr;
+  });
+}
+
 /**
  * Obsidian 的「插入附件」（电脑上的命令、手机工具栏的附件按钮、安卓的拍照）选好文件后调 app.saveAttachment 存文件，
  * 不经过 editor-paste / editor-drop，所以以前不改名、不转格式（用户反馈）。
  * 这个命令执行后的一段时间里（选文件可能要一会儿），图片交给 saveImage：和粘贴一样转格式、按模板命名、放进保存文件夹；
  * 别的文件、别的时候照旧走 Obsidian。
+ * Obsidian 1.16 起，手机工具栏的附件按钮直接弹「照片 / 相机 / 文件」菜单，不经过这个命令（B 站 Natural_Base）：
+ * 手机上看调用时带没带来源笔记，往笔记里插图都带着，导入到文件列表的不带。
+ * 链接由 Obsidian 插入，显示宽度在它插入的那一刻补上（见 attachWidth）。
  * Excalidraw 往画板里加图也调 app.saveAttachment，在这里一起接（见 drawing.ts）；它不靠「插入附件」命令，命令找不到也照样接。
  * 返回卸载函数。
  */
@@ -512,14 +550,16 @@ export function hookAttachCommand(o: PasteOpts): () => void {
     const raw = m[1].toLowerCase().replace("jpeg", "jpg").replace("tiff", "tif").replace("heif", "heic");
     const drawing = activeDrawing(app);
     if (drawing) return toDrawing(drawing, data, raw, name, () => origSave.call(this, name, ext, data, ...rest));
-    const note = app.workspace.getActiveFile();
-    if (Date.now() < until && note && note.extension === "md") {
+    const source = rest[0] instanceof TFile ? rest[0] : null;
+    const note = source ?? app.workspace.getActiveFile();
+    if ((Date.now() < until || (Platform.isMobileApp && source)) && note && note.extension === "md") {
       try {
         const shrunk = newShrunk();
         const date = new Date();
         const input = await inputFor(o, note, date, name, 1);
         const saved = await saveImage(o, new Uint8Array(data), raw, name, note, date, shrunk, input);
         shrunkNotice(o, shrunk);
+        await expectLink(o, saved, note);
         return saved;
       } catch (err) {
         console.error("[gogoga-image] attach failed", err);

@@ -76,6 +76,19 @@ export function pastedLines(links: string[], o: { width: number | number[]; row:
   return c ? sized.flatMap((l, i) => captioned(l, c.caps[i] ?? "", c.alt)) : sized;
 }
 
+/** 刚插入的文字就是一个没写宽度的图片链接时，要在哪（从文字开头数）补上什么；不是这样的文字、不用写宽度返回 null */
+export function widthInsert(text: string, width: number): { at: number; insert: string } | null {
+  const link = text.trimEnd();
+  const img = width > 0 && !link.includes("\n") ? parseImgLine(link) : null;
+  if (!img || img.prefix || img.width !== undefined) return null;
+  const sized = renderImg({ ...img, width });
+  const n = sized.length - link.length;
+  let at = 0;
+  while (at < link.length && link[at] === sized[at]) at++;
+  // 只补一段，链接别的地方一个字都不动
+  return n > 0 && sized.slice(at + n) === link.slice(at) ? { at, insert: sized.slice(at, at + n) } : null;
+}
+
 /**
  * 接着粘贴的图片并进上面那块（用户反馈：粘完第一张，再粘的第 2、3 张自动和它并排）。
  * 光标在一块图片的最后一行末尾（刚粘完图就停在这里），或在紧挨着它下面的空行上：返回把这块改写成什么。

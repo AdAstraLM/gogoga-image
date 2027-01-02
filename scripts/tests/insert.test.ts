@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildInsert, listPasted, pastedLines } from "../../src/core/insert";
+import { buildInsert, listPasted, pastedLines, widthInsert } from "../../src/core/insert";
 import { findBlocks, parseMeta } from "../../src/core/blocks";
 
 test("插一张：默认就是一行链接；对齐、环绕、题注跟一行注释", () => {
@@ -53,4 +53,19 @@ test("光标在只有列表记号的一行：图片接在记号后面（#12）",
   assert.equal(listPasted("- 文字 ", "", ["![[a.png]]"], 0), null);
   assert.equal(listPasted("- ", "后面有字", ["![[a.png]]"], 0), null);
   assert.equal(listPasted("", "", ["![[a.png]]"], 0), null);
+});
+
+test("插入附件的链接补上宽度：只补一段，别的文字不动", () => {
+  const put = (text: string, w: number): string | null => {
+    const r = widthInsert(text, w);
+    return r && text.slice(0, r.at) + r.insert + text.slice(r.at);
+  };
+  assert.equal(put("![[a b.png]]", 300), "![[a b.png|300]]");
+  assert.equal(put("![[a.png]]\n\n", 300), "![[a.png|300]]\n\n", "一次几张时后面带空行");
+  assert.equal(put("![[a.png#invert]]", 300), "![[a.png#invert|300]]");
+  assert.equal(put("![](b%20c.png)", 300), "![|300](b%20c.png)");
+  assert.equal(put("![[a.png|200]]", 300), null, "已经有宽度");
+  assert.equal(put("![[a.png]]", 0), null);
+  assert.equal(put("文字 ![[a.png]]", 300), null);
+  assert.equal(put("![[a.pdf]]", 300), null);
 });
